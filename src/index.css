@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "system-ui", "sans-serif";
+  --font-mono: "JetBrains Mono", "DM Mono", "monospace";
+
+  --animate-pulse-slow: pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --animate-spin-slow: spin 12s linear infinite;
+
+  --color-brand-purple: #a855f7;
+  --color-brand-pink: #ec4899;
+  --color-brand-blue: #3b82f6;
+}
+
+body {
+  @apply bg-[#06060c] text-slate-100 font-sans antialiased overflow-hidden;
+}
+
+/* Custom scrollbar for control panel */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* Custom styles for Range Slider */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  background: rgba(255, 255, 255, 0.08);
+  height: 4px;
+  border-radius: 999px;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-top: -6px; /* Centers the thumb */
+  background: linear-gradient(135deg, #a855f7, #ec4899);
+  height: 16px;
+  width: 16px;
+  border-radius: 999px;
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.5);
+  transition: transform 0.1s ease, filter 0.1s ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  filter: brightness(1.1);
+}
+
+input[type="range"]::-moz-range-track {
+  background: rgba(255, 255, 255, 0.08);
+  height: 4px;
+  border-radius: 999px;
+}
+
+input[type="range"]::-moz-range-thumb {
+  background: linear-gradient(135deg, #a855f7, #ec4899);
+  height: 16px;
+  width: 16px;
+  border: none;
+  border-radius: 999px;
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.5);
+  transition: transform 0.1s ease, filter 0.1s ease;
+}
+
+input[type="range"]::-moz-range-thumb:hover {
+  transform: scale(1.2);
+  filter: brightness(1.1);
+}
+
+/* Glassmorphism panel utility */
+.glass-panel {
+  background: rgba(13, 13, 23, 0.65);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Subtle glow effects */
+.glow-purple {
+  box-shadow: 0 0 60px -10px rgba(168, 85, 247, 0.15);
+}
+
+.glow-pink {
+  box-shadow: 0 0 60px -10px rgba(236, 72, 153, 0.15);
+}
