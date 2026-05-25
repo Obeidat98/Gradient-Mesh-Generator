@@ -2,6 +2,18 @@
 
 All notable changes to the Gradient Mesh Studio project will be documented in this file.
 
+## [V.01.04.00.00] - 2026-05-26
+
+### Added
+- **Directional Motion Lock**: Implemented physical layout constraint modes (`free`, `horizontal`, `vertical`, `circular`, `diagonal`) to lock blob vectors along clean geometry paths.
+- **Custom Easing Curves**: Added mathematical easing calculations (`sine`, `smooth`, `elastic`, `bounce`) with strength sliders to fine-tune non-linear animation velocity.
+- **Pulse & Breathe Mechanics**: Developed a swelling animation module to rhythmic-breathe blobs over configurable sizes and rate intervals (`Slow`, `Medium`, `Fast`).
+- **Lossless Fade In & Fade Out transitions**: Integrated customizable color-based canvas opacity fade-ins/outs that gracefully complete alongside the recording window.
+- **Harmonized Frequency Variance**: Snapped frequencies to distinct harmonic multipliers based on total duration & speed, allowing asynchronous blob behaviors while maintaining perfectly seamless loops.
+
+### Changed
+- Re-architected rendering engine interpolation loops in `canvas.ts` to support multi-faceted motion properties.
+
 ## [V.01.03.00.00] - 2026-05-25
 
 ### Added

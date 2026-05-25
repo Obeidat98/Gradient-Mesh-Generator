@@ -3,7 +3,7 @@ import {
   Play, Pause, Layers, Download, Sparkles, RotateCcw,
   Plus, Trash2, Video, Monitor, Loader2, CheckCircle,
   AlertTriangle, BookOpen, Save, Image, Infinity, Film,
-  PanelLeft, PanelRight, ChevronDown,
+  PanelLeft, PanelRight, ChevronDown, Zap,
 } from 'lucide-react';
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
@@ -11,7 +11,7 @@ import { buildPoints, buildSeamlessPoints, renderFrame } from './utils/canvas';
 import { useCustomThemes } from './hooks/useCustomThemes';
 import { ThemeLibrary } from './components/ThemeLibrary';
 import { LIBRARY_THEMES } from './data/themes';
-import type { Theme, ThemeSettings } from './types';
+import type { Theme, ThemeSettings, DirectionLock, EasingCurve } from './types';
 
 // ── Resolution Options ────────────────────────────────────────────────────────
 const RESOLUTIONS = [
@@ -76,6 +76,22 @@ export default function App() {
   const [fps, setFps] = useState(30);
   const [seamlessLoop, setSeamlessLoop] = useState(false);
 
+  // Animation controls — Motion System
+  const [motionVariance, setMotionVariance]   = useState(0);
+  const [directionLock, setDirectionLock]     = useState<DirectionLock>('free');
+  const [easingCurve, setEasingCurve]         = useState<EasingCurve>('sine');
+  const [easingStrength, setEasingStrength]   = useState(0.5);
+
+  // Animation controls — Rendering Engine (pulse)
+  const [pulseEnabled, setPulseEnabled]       = useState(false);
+  const [pulseSize, setPulseSize]             = useState(0.3);
+  const [pulseRateN, setPulseRateN]           = useState(2);
+
+  // Animation controls — Timing (fade in/out)
+  const [fadeInDuration, setFadeInDuration]   = useState(0);
+  const [fadeOutDuration, setFadeOutDuration] = useState(0);
+  const [fadeColor, setFadeColor]             = useState('#000000');
+
   // UI state
   const [isPaused, setIsPaused] = useState(false);
   const [loopCount, setLoopCount] = useState(0);
@@ -133,9 +149,9 @@ export default function App() {
   // Rebuild points — use seamless harmonics when the seamless loop mode is active
   useEffect(() => {
     pointsRef.current = seamlessLoop
-      ? buildSeamlessPoints(colors, seed, W, H, duration, speed)
-      : buildPoints(colors, seed, W, H);
-  }, [colors, seed, W, H, seamlessLoop, duration, speed]);
+      ? buildSeamlessPoints(colors, seed, W, H, duration, speed, motionVariance)
+      : buildPoints(colors, seed, W, H, motionVariance);
+  }, [colors, seed, W, H, seamlessLoop, duration, speed, motionVariance]);
 
   // Reset loop counter when the loop period changes
   useEffect(() => {
@@ -160,8 +176,9 @@ export default function App() {
       last = now;
       tRef.current += dt * speed;
 
+      const T = duration * speed;
+
       if (seamlessLoop) {
-        const T = duration * speed;
         if (tRef.current >= T) {
           tRef.current -= T;
           setLoopCount((c) => c + 1);
@@ -177,18 +194,43 @@ export default function App() {
           : `${elapsed}s`;
       }
 
+      // Compute fade-overlay alpha for the current playhead position
+      const realSecs = tRef.current / speed;
+      const loopPhase = seamlessLoop ? realSecs % duration : realSecs;
+      let fa = 0;
+      if (fadeInDuration > 0 && loopPhase < fadeInDuration) {
+        fa = Math.max(fa, 1 - loopPhase / fadeInDuration);
+      }
+      if (fadeOutDuration > 0 && seamlessLoop) {
+        const sp = realSecs % duration;
+        if (sp > duration - fadeOutDuration) {
+          fa = Math.max(fa, (sp - (duration - fadeOutDuration)) / fadeOutDuration);
+        }
+      }
+
       renderFrame(ctx, pointsRef.current, tRef.current, canvas.width, canvas.height, {
         blur: blur * (canvas.width / W),
         intensity,
         radius,
         bgColor,
+        directionLock: directionLock !== 'free' ? directionLock : undefined,
+        easing: easingCurve !== 'sine' ? { curve: easingCurve, strength: easingStrength } : undefined,
+        pulse: pulseEnabled ? { enabled: true, size: pulseSize, rateN: pulseRateN, T } : undefined,
+        fadeAlpha: Math.min(1, fa),
+        fadeColor,
       });
       animRef.current = requestAnimationFrame(loop);
     };
 
     animRef.current = requestAnimationFrame(loop);
     return () => { if (animRef.current) cancelAnimationFrame(animRef.current); };
-  }, [blur, intensity, radius, speed, bgColor, W, H, isPaused, recordingStatus, seamlessLoop, duration]);
+  }, [
+    blur, intensity, radius, speed, bgColor, W, H, isPaused, recordingStatus,
+    seamlessLoop, duration,
+    directionLock, easingCurve, easingStrength,
+    pulseEnabled, pulseSize, pulseRateN,
+    fadeInDuration, fadeOutDuration, fadeColor,
+  ]);
 
   // Force render single frame when paused (also refreshes the time display)
   const forcePreviewRender = useCallback(() => {
@@ -196,9 +238,29 @@ export default function App() {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    const T = duration * speed;
+    const realSecs = tRef.current / speed;
+    const loopPhase = seamlessLoop ? realSecs % duration : realSecs;
+    let fa = 0;
+    if (fadeInDuration > 0 && loopPhase < fadeInDuration) {
+      fa = Math.max(fa, 1 - loopPhase / fadeInDuration);
+    }
+    if (fadeOutDuration > 0 && seamlessLoop) {
+      const sp = realSecs % duration;
+      if (sp > duration - fadeOutDuration) {
+        fa = Math.max(fa, (sp - (duration - fadeOutDuration)) / fadeOutDuration);
+      }
+    }
+
     renderFrame(ctx, pointsRef.current, tRef.current, canvas.width, canvas.height, {
       blur: blur * (canvas.width / W),
       intensity, radius, bgColor,
+      directionLock: directionLock !== 'free' ? directionLock : undefined,
+      easing: easingCurve !== 'sine' ? { curve: easingCurve, strength: easingStrength } : undefined,
+      pulse: pulseEnabled ? { enabled: true, size: pulseSize, rateN: pulseRateN, T } : undefined,
+      fadeAlpha: Math.min(1, fa),
+      fadeColor,
     });
     if (timeDisplayRef.current) {
       const elapsed = (tRef.current / speed).toFixed(1);
@@ -206,7 +268,12 @@ export default function App() {
         ? `${elapsed}s / ${duration}s`
         : `${elapsed}s`;
     }
-  }, [blur, intensity, radius, bgColor, W, speed, seamlessLoop, duration]);
+  }, [
+    blur, intensity, radius, bgColor, W, speed, seamlessLoop, duration,
+    directionLock, easingCurve, easingStrength,
+    pulseEnabled, pulseSize, pulseRateN,
+    fadeInDuration, fadeOutDuration, fadeColor,
+  ]);
 
   useEffect(() => { if (isPaused) forcePreviewRender(); }, [isPaused, forcePreviewRender]);
 
@@ -249,8 +316,27 @@ export default function App() {
     offscreen.height = H;
     const ctx = offscreen.getContext('2d');
     if (!ctx) return;
-    const pts = buildPoints(colors, seed, W, H);
-    renderFrame(ctx, pts, tRef.current, W, H, { blur, intensity, radius, bgColor });
+    const pts = buildPoints(colors, seed, W, H, motionVariance);
+
+    // Compute any active fade at the current playhead position
+    const realSecs = tRef.current / speed;
+    const loopPhase = seamlessLoop ? realSecs % duration : realSecs;
+    let fa = 0;
+    if (fadeInDuration > 0 && loopPhase < fadeInDuration) fa = 1 - loopPhase / fadeInDuration;
+    if (fadeOutDuration > 0 && seamlessLoop) {
+      const sp = realSecs % duration;
+      if (sp > duration - fadeOutDuration)
+        fa = Math.max(fa, (sp - (duration - fadeOutDuration)) / fadeOutDuration);
+    }
+
+    renderFrame(ctx, pts, tRef.current, W, H, {
+      blur, intensity, radius, bgColor,
+      directionLock: directionLock !== 'free' ? directionLock : undefined,
+      easing: easingCurve !== 'sine' ? { curve: easingCurve, strength: easingStrength } : undefined,
+      pulse: pulseEnabled ? { enabled: true, size: pulseSize, rateN: pulseRateN, T: duration * speed } : undefined,
+      fadeAlpha: Math.min(1, fa),
+      fadeColor,
+    });
     offscreen.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
@@ -260,7 +346,14 @@ export default function App() {
       a.click();
       URL.revokeObjectURL(url);
     }, 'image/png');
-  }, [colors, seed, blur, intensity, radius, bgColor, W, H, getExportName]);
+  }, [
+    colors, seed, motionVariance, blur, intensity, radius, bgColor, W, H,
+    speed, seamlessLoop, duration,
+    directionLock, easingCurve, easingStrength,
+    pulseEnabled, pulseSize, pulseRateN,
+    fadeInDuration, fadeOutDuration, fadeColor,
+    getExportName,
+  ]);
 
   // ── MP4 export pipeline ─────────────────────────────────────────────────────
   const startExportPipeline = useCallback(async () => {
@@ -273,8 +366,8 @@ export default function App() {
     exportCanvas.height = H;
 
     const pts = seamlessLoop
-      ? buildSeamlessPoints(colors, seed, W, H, duration, speed)
-      : buildPoints(colors, seed, W, H);
+      ? buildSeamlessPoints(colors, seed, W, H, duration, speed, motionVariance)
+      : buildPoints(colors, seed, W, H, motionVariance);
 
     const totalFrames = duration * fps;
     let currentFrame = 0;
@@ -349,18 +442,41 @@ export default function App() {
       }
     };
 
+    const T = duration * speed;
     recorder.start();
     const renderInterval = 1000 / fps;
     const renderNextFrame = () => {
       if (currentFrame >= totalFrames) { recorder.stop(); return; }
       t += speed / fps;
-      renderFrame(ctx, pts, t, W, H, { blur, intensity, radius, bgColor });
+
+      // Per-frame fade alpha
+      const realSecs = t / speed;
+      let fa = 0;
+      if (fadeInDuration > 0 && realSecs < fadeInDuration)
+        fa = Math.max(fa, 1 - realSecs / fadeInDuration);
+      if (fadeOutDuration > 0 && realSecs > duration - fadeOutDuration)
+        fa = Math.max(fa, (realSecs - (duration - fadeOutDuration)) / fadeOutDuration);
+
+      renderFrame(ctx, pts, t, W, H, {
+        blur, intensity, radius, bgColor,
+        directionLock: directionLock !== 'free' ? directionLock : undefined,
+        easing: easingCurve !== 'sine' ? { curve: easingCurve, strength: easingStrength } : undefined,
+        pulse: pulseEnabled ? { enabled: true, size: pulseSize, rateN: pulseRateN, T } : undefined,
+        fadeAlpha: Math.min(1, fa),
+        fadeColor,
+      });
       currentFrame++;
       setCaptureProgress(Math.round((currentFrame / totalFrames) * 100));
       setTimeout(renderNextFrame, renderInterval);
     };
     renderNextFrame();
-  }, [colors, seed, blur, intensity, radius, speed, bgColor, duration, fps, W, H, seamlessLoop, ffmpegLoaded, getExportName]);
+  }, [
+    colors, seed, motionVariance, blur, intensity, radius, speed, bgColor,
+    duration, fps, W, H, seamlessLoop, ffmpegLoaded, getExportName,
+    directionLock, easingCurve, easingStrength,
+    pulseEnabled, pulseSize, pulseRateN,
+    fadeInDuration, fadeOutDuration, fadeColor,
+  ]);
 
   // ── GIF export pipeline ─────────────────────────────────────────────────────
   // GIF always loops seamlessly. Uses the same Resolution / FPS / Duration as the video pipeline.
@@ -381,7 +497,7 @@ export default function App() {
     if (!ctx) return;
 
     // GIF is always seamless regardless of the seamlessLoop toggle
-    const pts = buildSeamlessPoints(colors, seed, gifW, gifH, duration, speed);
+    const pts = buildSeamlessPoints(colors, seed, gifW, gifH, duration, speed, motionVariance);
     const totalFrames = duration * fps;
     let currentFrame = 0;
     let t = 0;
@@ -438,21 +554,42 @@ export default function App() {
       }
     };
 
+    const T = duration * speed;
     recorder.start();
     const renderInterval = 1000 / fps;
     const renderNextFrame = () => {
       if (currentFrame >= totalFrames) { recorder.stop(); return; }
       t += speed / fps;
+
+      // Per-frame fade alpha
+      const realSecs = t / speed;
+      let fa = 0;
+      if (fadeInDuration > 0 && realSecs < fadeInDuration)
+        fa = Math.max(fa, 1 - realSecs / fadeInDuration);
+      if (fadeOutDuration > 0 && realSecs > duration - fadeOutDuration)
+        fa = Math.max(fa, (realSecs - (duration - fadeOutDuration)) / fadeOutDuration);
+
       renderFrame(ctx, pts, t, gifW, gifH, {
         blur: blur * (gifW / W),
         intensity, radius, bgColor,
+        directionLock: directionLock !== 'free' ? directionLock : undefined,
+        easing: easingCurve !== 'sine' ? { curve: easingCurve, strength: easingStrength } : undefined,
+        pulse: pulseEnabled ? { enabled: true, size: pulseSize, rateN: pulseRateN, T } : undefined,
+        fadeAlpha: Math.min(1, fa),
+        fadeColor,
       });
       currentFrame++;
       setCaptureProgress(Math.round((currentFrame / totalFrames) * 100));
       setTimeout(renderNextFrame, renderInterval);
     };
     renderNextFrame();
-  }, [colors, seed, blur, intensity, radius, speed, bgColor, duration, fps, W, H, ffmpegLoaded, getExportName]);
+  }, [
+    colors, seed, motionVariance, blur, intensity, radius, speed, bgColor,
+    duration, fps, W, H, ffmpegLoaded, getExportName,
+    directionLock, easingCurve, easingStrength,
+    pulseEnabled, pulseSize, pulseRateN,
+    fadeInDuration, fadeOutDuration, fadeColor,
+  ]);
 
   // ── Color helpers ───────────────────────────────────────────────────────────
   const addColor = () => { if (colors.length < 10) setColors([...colors, '#a855f7']); };
@@ -464,6 +601,20 @@ export default function App() {
     const count = 3 + Math.floor(Math.random() * 4);
     setColors([...pool].sort(() => 0.5 - Math.random()).slice(0, count));
     setActiveThemeId(null);
+  }, []);
+
+  // ── Reset all animation controls to defaults ────────────────────────────────
+  const resetMotion = useCallback(() => {
+    setMotionVariance(0);
+    setDirectionLock('free');
+    setEasingCurve('sine');
+    setEasingStrength(0.5);
+    setPulseEnabled(false);
+    setPulseSize(0.3);
+    setPulseRateN(2);
+    setFadeInDuration(0);
+    setFadeOutDuration(0);
+    setFadeColor('#000000');
   }, []);
 
   // ── Keyboard shortcuts ──────────────────────────────────────────────────────
@@ -667,8 +818,18 @@ export default function App() {
                 <Play className="w-3 h-3 text-blue-400" />
                 <span className="text-[10px] font-bold uppercase tracking-widest text-blue-300/80 flex-1">Motion System</span>
                 <span className="text-[9px] font-mono text-blue-400/60">{speed.toFixed(2)}x</span>
+                <button
+                  onClick={resetMotion}
+                  className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-white/4 hover:bg-white/10 border border-white/8 text-[9px] text-slate-500 hover:text-slate-200 transition-all"
+                  title="Reset all motion settings"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  <span>Reset</span>
+                </button>
               </div>
               <div className="p-3 space-y-3">
+
+                {/* Flow Speed */}
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-[10px] font-mono">
                     <span className="text-slate-400">Flow Speed</span>
@@ -676,6 +837,8 @@ export default function App() {
                   </div>
                   <input type="range" min="0.05" max="2.00" step="0.05" value={speed} onChange={(e) => setSpeed(parseFloat(e.target.value))} className="w-full" />
                 </div>
+
+                {/* Motion Seed */}
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-[10px] font-mono">
                     <span className="text-slate-400">Motion Seed</span>
@@ -683,6 +846,82 @@ export default function App() {
                   </div>
                   <input type="range" min="1" max="999" step="1" value={seed} onChange={(e) => setSeed(parseInt(e.target.value))} className="w-full" />
                 </div>
+
+                <div className="h-px bg-white/5" />
+
+                {/* Motion Variance */}
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-mono">
+                    <span className="text-slate-400">Motion Variance</span>
+                    <span className={`font-semibold ${motionVariance > 0 ? 'text-blue-400' : 'text-slate-600'}`}>
+                      {motionVariance > 0 ? `${Math.round(motionVariance * 100)}%` : 'Off'}
+                    </span>
+                  </div>
+                  <input type="range" min="0" max="1" step="0.05" value={motionVariance} onChange={(e) => setMotionVariance(parseFloat(e.target.value))} className="w-full" />
+                  <p className="text-[9px] text-slate-600 leading-tight">Per-point speed spread — each blob moves at its own pace</p>
+                </div>
+
+                {/* Direction Lock */}
+                <div className="space-y-1.5">
+                  <span className="text-[9px] font-mono text-slate-500 uppercase tracking-wider">Direction Lock</span>
+                  <div className="grid grid-cols-5 gap-0.5">
+                    {([
+                      { val: 'free',       label: '✦', title: 'Free — independent X/Y' },
+                      { val: 'horizontal', label: '↔', title: 'Horizontal lanes' },
+                      { val: 'vertical',   label: '↕', title: 'Vertical lanes' },
+                      { val: 'circular',   label: '⊙', title: 'Orbital circles' },
+                      { val: 'diagonal',   label: '↗', title: 'Diagonal streams' },
+                    ] as const).map(({ val, label, title }) => (
+                      <button
+                        key={val}
+                        onClick={() => setDirectionLock(val)}
+                        title={title}
+                        className={`py-1.5 rounded-lg text-xs border transition-all font-mono ${
+                          directionLock === val
+                            ? 'bg-blue-500/20 border-blue-500/40 text-blue-200'
+                            : 'bg-black/20 hover:bg-white/5 border-white/5 text-slate-500 hover:text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Easing Curves */}
+                <div className="space-y-1.5">
+                  <span className="text-[9px] font-mono text-slate-500 uppercase tracking-wider">Easing</span>
+                  <div className="grid grid-cols-4 gap-0.5">
+                    {([
+                      { val: 'sine',    label: 'Sine' },
+                      { val: 'smooth',  label: 'Smooth' },
+                      { val: 'elastic', label: 'Elastic' },
+                      { val: 'bounce',  label: 'Bounce' },
+                    ] as const).map(({ val, label }) => (
+                      <button
+                        key={val}
+                        onClick={() => setEasingCurve(val)}
+                        className={`py-1.5 rounded-lg text-[9px] border transition-all font-mono ${
+                          easingCurve === val
+                            ? 'bg-blue-500/20 border-blue-500/40 text-blue-200'
+                            : 'bg-black/20 hover:bg-white/5 border-white/5 text-slate-500 hover:text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {easingCurve !== 'sine' && (
+                    <div className="space-y-1 pt-0.5">
+                      <div className="flex justify-between text-[10px] font-mono">
+                        <span className="text-slate-500">Strength</span>
+                        <span className="text-blue-400">{Math.round(easingStrength * 100)}%</span>
+                      </div>
+                      <input type="range" min="0" max="1" step="0.05" value={easingStrength} onChange={(e) => setEasingStrength(parseFloat(e.target.value))} className="w-full" />
+                    </div>
+                  )}
+                </div>
+
               </div>
             </div>
 
@@ -724,6 +963,60 @@ export default function App() {
                   </div>
                   <span className="font-mono text-[10px] text-slate-500 uppercase">{bgColor}</span>
                 </div>
+
+                {/* Pulse / Breathe */}
+                <div className={`rounded-lg border transition-all overflow-hidden ${
+                  pulseEnabled ? 'bg-purple-500/8 border-purple-500/20' : 'bg-black/20 border-white/5'
+                }`}>
+                  <button
+                    onClick={() => setPulseEnabled((v) => !v)}
+                    className="w-full flex items-center justify-between px-2.5 py-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Zap className={`w-3 h-3 ${pulseEnabled ? 'text-purple-400' : 'text-slate-500'}`} />
+                      <span className={`text-[10px] font-mono ${pulseEnabled ? 'text-purple-300' : 'text-slate-400'}`}>
+                        Pulse / Breathe
+                      </span>
+                    </div>
+                    <div className={`w-7 h-3.5 rounded-full transition-all relative flex-shrink-0 ${pulseEnabled ? 'bg-purple-500' : 'bg-white/10'}`}>
+                      <div className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white shadow transition-all ${pulseEnabled ? 'left-[14px]' : 'left-0.5'}`} />
+                    </div>
+                  </button>
+                  {pulseEnabled && (
+                    <div className="px-2.5 pb-2.5 space-y-2.5 border-t border-purple-500/10">
+                      <div className="space-y-1 mt-2">
+                        <div className="flex justify-between text-[10px] font-mono">
+                          <span className="text-slate-400">Pulse Size</span>
+                          <span className="text-purple-400">{Math.round(pulseSize * 100)}%</span>
+                        </div>
+                        <input type="range" min="0.05" max="0.8" step="0.05" value={pulseSize} onChange={(e) => setPulseSize(parseFloat(e.target.value))} className="w-full" />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[9px] font-mono text-slate-500 uppercase tracking-wider">Pulse Rate</span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {([
+                            { label: 'Slow',   val: 1 },
+                            { label: 'Medium', val: 2 },
+                            { label: 'Fast',   val: 4 },
+                          ] as const).map(({ label, val }) => (
+                            <button
+                              key={val}
+                              onClick={() => setPulseRateN(val)}
+                              className={`py-1 rounded-lg text-[9px] font-mono border transition-all ${
+                                pulseRateN === val
+                                  ? 'bg-purple-500/15 border-purple-500/40 text-purple-200'
+                                  : 'bg-black/20 hover:bg-white/5 border-white/5 text-slate-500 hover:text-slate-300'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
               </div>
             </div>
 
@@ -1008,6 +1301,45 @@ export default function App() {
                     <div className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white shadow transition-all ${seamlessLoop ? 'left-[14px]' : 'left-0.5'}`} />
                   </div>
                 </button>
+
+                <div className="h-px bg-white/5" />
+
+                {/* Fade In */}
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-mono">
+                    <span className="text-slate-500 uppercase tracking-wider text-[9px]">Fade In</span>
+                    <span className={`font-bold ${fadeInDuration > 0 ? 'text-emerald-400' : 'text-slate-600'}`}>
+                      {fadeInDuration > 0 ? `${fadeInDuration.toFixed(1)}s` : 'Off'}
+                    </span>
+                  </div>
+                  <input type="range" min="0" max="5" step="0.5" value={fadeInDuration} onChange={(e) => setFadeInDuration(parseFloat(e.target.value))} className="w-full" />
+                </div>
+
+                {/* Fade Out */}
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-mono">
+                    <span className="text-slate-500 uppercase tracking-wider text-[9px]">Fade Out</span>
+                    <span className={`font-bold ${fadeOutDuration > 0 ? 'text-emerald-400' : 'text-slate-600'}`}>
+                      {fadeOutDuration > 0 ? `${fadeOutDuration.toFixed(1)}s` : 'Off'}
+                    </span>
+                  </div>
+                  <input type="range" min="0" max="5" step="0.5" value={fadeOutDuration} onChange={(e) => setFadeOutDuration(parseFloat(e.target.value))} className="w-full" />
+                </div>
+
+                {/* Fade Color — only visible when fade is active */}
+                {(fadeInDuration > 0 || fadeOutDuration > 0) && (
+                  <div className="flex items-center justify-between p-2 rounded-lg bg-black/30 border border-white/5">
+                    <div className="flex items-center gap-2">
+                      <div className="relative w-5 h-5 rounded overflow-hidden border border-white/10 shadow-sm">
+                        <div className="absolute inset-0" style={{ backgroundColor: fadeColor }} />
+                        <input type="color" value={fadeColor} onChange={(e) => setFadeColor(e.target.value)} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full scale-150" />
+                      </div>
+                      <span className="text-[10px] text-slate-400">Fade Color</span>
+                    </div>
+                    <span className="font-mono text-[10px] text-slate-500 uppercase">{fadeColor}</span>
+                  </div>
+                )}
+
               </div>
             </div>
 

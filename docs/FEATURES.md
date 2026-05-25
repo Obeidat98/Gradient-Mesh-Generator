@@ -7,6 +7,10 @@ AetherMesh Premium Animated Gradient Mesh Studio comes packaged with state-of-th
 - **Micro-Adjustment Knobs**: Fine-grained sliders to control speed, noise seeds, blob blur values, and scale multipliers.
 - **Custom Color Modifiers**: Color selection panel supporting standard hex models and on-the-fly additions of up to 10 points.
 - **Modular Canvas Math Utilities**: Math calculations abstracted into highly efficient rendering helpers for sine wave coordinate transformation and frequency manipulation.
+- **Directional Motion Alignment**: Constraints to lock movement axis along `horizontal`, `vertical`, `circular`, or `diagonal` paths.
+- **Velocity Easing Configurations**: Acceleration profile modes (`sine`, `smooth`, `elastic`, `bounce`) coupled with strength controls to change the speed curves of mesh points.
+- **Swelling Pulse / Breathe mechanics**: Rhythmic volumetric expansion toggles that breath-pulsate individual point radii on discrete speed rates.
+- **Graceful Fade In & Fade Out Transitions**: Opacity canvas fade overlays on customizable hex colors that sync directly with loop recordings.
 
 ## 🌈 2. Preset & Custom Theme Library
 - **Pre-Curated Aesthetic Themes**: Integrated multi-category high-fidelity theme cards (`Cosmic`, `Nature`, `Neon`, `Pastel`, `Fire`, `Ice`, `Dark`) featuring premium customized colors and coordinate mappings.
