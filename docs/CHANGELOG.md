@@ -2,6 +2,19 @@
 
 All notable changes to the Gradient Mesh Studio project will be documented in this file.
 
+## [V.01.03.00.00] - 2026-05-25
+
+### Added
+- **Theme Library System**: Created a high-fidelity interactive presets drawer supporting categorized categories (`Cosmic`, `Nature`, `Neon`, `Pastel`, `Fire`, `Ice`, `Dark`, `Custom`).
+- **Custom LocalStorage Themes**: Developed standard hooks `useCustomThemes.ts` allowing users to save, modify, and delete personalized gradient mesh configurations locally.
+- **In-App Video Previewer**: Designed `VideoPlayer.tsx`, a premium glassmorphic multimedia player with precise play/pause state synchronization, seeking timeline, volume cues, and loop configurations.
+- **Animated GIF Export support**: Extended rendering pipelines to support compiling 256-color palette-dithered high-quality animated GIFs natively alongside existing H.264 MP4 files.
+- **Collapsible Export Rail**: Optimized desktop screen real estate with dynamic right-panel toggling, introducing smooth spring-like transition rails and minimalistic fallback preview specs.
+- **Advanced Canvas Math Module**: Extracted core rendering and math utilities to `src/utils/canvas.ts` to manage high-efficiency point wave phase alignment.
+
+### Changed
+- Refactored `App.tsx` controls and split-action export layouts to elegantly toggle between MP4/GIF export workflows.
+
 ## [V.01.02.00.00] - 2026-05-22
 
 ### Added

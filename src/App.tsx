@@ -1,225 +1,182 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import { 
-  Play, 
-  Pause, 
-  Settings, 
-  Layers, 
-  Download, 
-  Sparkles, 
-  RotateCcw, 
-  Plus, 
-  Trash2, 
-  Sliders, 
-  Video,
-  Monitor, 
-  Loader2, 
-  CheckCircle,
-  AlertTriangle
-} from "lucide-react";
-import { FFmpeg } from "@ffmpeg/ffmpeg";
-import { toBlobURL } from "@ffmpeg/util";
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+  Play, Pause, Layers, Download, Sparkles, RotateCcw,
+  Plus, Trash2, Video, Monitor, Loader2, CheckCircle,
+  AlertTriangle, BookOpen, Save, Image, Infinity, Film,
+  PanelLeft, PanelRight, ChevronDown,
+} from 'lucide-react';
+import { FFmpeg } from '@ffmpeg/ffmpeg';
+import { toBlobURL } from '@ffmpeg/util';
+import { buildPoints, buildSeamlessPoints, renderFrame } from './utils/canvas';
+import { useCustomThemes } from './hooks/useCustomThemes';
+import { ThemeLibrary } from './components/ThemeLibrary';
+import { LIBRARY_THEMES } from './data/themes';
+import type { Theme, ThemeSettings } from './types';
 
-// ── Types ────────────────────────────────────────────────────────────────────
-interface Point {
-  color: string;
-  x: number;
-  y: number;
-  freqX: number;
-  freqY: number;
-  phaseX: number;
-  phaseY: number;
-  rangeX: number;
-  rangeY: number;
-  ampMod: number;
-}
+// ── Resolution Options ────────────────────────────────────────────────────────
+const RESOLUTIONS = [
+  { label: '720p', sublabel: 'HD 16:9', val: '1280x720' },
+  { label: '1080p', sublabel: 'FHD 16:9', val: '1920x1080' },
+  { label: '4K', sublabel: 'UHD 16:9', val: '3840x2160' },
+  { label: 'Square', sublabel: '1:1', val: '1080x1080' },
+  { label: 'Vertical', sublabel: '9:16 Reel', val: '1080x1920' },
+  { label: 'Ultrawide', sublabel: '21:9', val: '2560x1080' },
+  { label: 'Custom', sublabel: 'W × H', val: 'custom' },
+];
 
-interface RenderOpts {
-  blur: number;
-  intensity: number;
-  radius: number;
-  bgColor: string;
-}
+const FPS_OPTIONS = [
+  { label: '24fps', val: 24, sublabel: 'Cinematic' },
+  { label: '30fps', val: 30, sublabel: 'Standard' },
+  { label: '60fps', val: 60, sublabel: 'Smooth' },
+];
 
-// ── Utility Functions ─────────────────────────────────────────────────────────
-function hexToRgb(hex: string): [number, number, number] {
-  // Handle shorthand hex like #fff
-  const fullHex = hex.length === 4 
-    ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}` 
-    : hex;
-  const r = parseInt(fullHex.slice(1, 3), 16) || 0;
-  const g = parseInt(fullHex.slice(3, 5), 16) || 0;
-  const b = parseInt(fullHex.slice(5, 7), 16) || 0;
-  return [r, g, b];
-}
-
-function seededRandom(seed: number) {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) & 0xffffffff;
-    return (s >>> 0) / 0xffffffff;
-  };
-}
-
-function buildPoints(colors: string[], seed: number, w: number, h: number): Point[] {
-  const rng = seededRandom(seed);
-  return colors.map((color) => ({
-    color,
-    x: rng() * w,
-    y: rng() * h,
-    freqX: 0.3 + rng() * 0.7,
-    freqY: 0.3 + rng() * 0.7,
-    phaseX: rng() * Math.PI * 2,
-    phaseY: rng() * Math.PI * 2,
-    rangeX: 0.2 + rng() * 0.35,
-    rangeY: 0.2 + rng() * 0.35,
-    ampMod: 0.85 + rng() * 0.3,
-  }));
-}
-
-// ── Canvas Renderer ──────────────────────────────────────────────────────────
-function renderFrame(ctx: CanvasRenderingContext2D, points: Point[], t: number, w: number, h: number, opts: RenderOpts) {
-  const { blur, intensity, radius, bgColor } = opts;
-
-  ctx.clearRect(0, 0, w, h);
-
-  // Background fill
-  ctx.fillStyle = bgColor;
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.save();
-  ctx.filter = blur > 0 ? `blur(${blur}px)` : "none";
-
-  for (const p of points) {
-    const px = w / 2 + Math.sin(t * p.freqX + p.phaseX) * (p.rangeX * w);
-    const py = h / 2 + Math.cos(t * p.freqY + p.phaseY) * (p.rangeY * h);
-    const r = radius * Math.min(w, h) * p.ampMod;
-
-    const [rr, gg, bb] = hexToRgb(p.color);
-    const grad = ctx.createRadialGradient(px, py, 0, px, py, r);
-    grad.addColorStop(0, `rgba(${rr},${gg},${bb},${intensity})`);
-    grad.addColorStop(0.5, `rgba(${rr},${gg},${bb},${intensity * 0.4})`);
-    grad.addColorStop(1, `rgba(${rr},${gg},${bb},0)`);
-
-    ctx.globalCompositeOperation = "screen";
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-  }
-
-  ctx.restore();
-}
-
-// ── Default Presets ──────────────────────────────────────────────────────────
-const PRESETS: Record<string, string[]> = {
-  Aurora: ["#a855f7", "#ec4899", "#3b82f6", "#10b981", "#f59e0b"],
-  Sunset: ["#ff6b6b", "#feca57", "#ff9ff3", "#54a0ff", "#ff9f43"],
-  Ocean: ["#0652DD", "#1289A7", "#12CBC4", "#C4E538", "#006266"],
-  Neon: ["#ff00ff", "#00ffff", "#ff0090", "#7700ff", "#00ff88"],
-  Pastel: ["#ffb3ba", "#ffdfba", "#ffffba", "#baffc9", "#bae1ff"],
-  Dusk: ["#2d3561", "#c05c7e", "#f3826f", "#ffb961", "#a8d8ea"],
+// ── Default state ─────────────────────────────────────────────────────────────
+const DEFAULT: ThemeSettings = {
+  colors: ['#a855f7', '#ec4899', '#3b82f6', '#10b981', '#f59e0b'],
+  blur: 60,
+  intensity: 0.85,
+  radius: 0.7,
+  speed: 0.4,
+  seed: 42,
+  bgColor: '#05050a',
 };
-
-const DEFAULT_COLORS = PRESETS.Aurora;
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
   const animRef = useRef<number | null>(null);
   const tRef = useRef<number>(0);
-  const pointsRef = useRef<Point[]>([]);
+  const pointsRef = useRef(buildPoints(DEFAULT.colors, DEFAULT.seed, 1280, 720));
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  // Direct DOM refs for 60 fps progress/time updates without React re-renders
+  const progressBarRef = useRef<HTMLDivElement>(null);
+  const timeDisplayRef = useRef<HTMLSpanElement>(null);
 
-  // FFmpeg related state
+  // FFmpeg
   const ffmpegRef = useRef<FFmpeg | null>(null);
-  const [ffmpegLoaded, setFfmpegLoaded] = useState<boolean>(false);
-  const [ffmpegLoading, setFfmpegLoading] = useState<boolean>(false);
+  const [ffmpegLoaded, setFfmpegLoaded] = useState(false);
+  const [ffmpegLoading, setFfmpegLoading] = useState(false);
   const [ffmpegError, setFfmpegError] = useState<string | null>(null);
 
-  // Mesh States
-  const [colors, setColors] = useState<string[]>(DEFAULT_COLORS);
-  const [blur, setBlur] = useState<number>(60);
-  const [intensity, setIntensity] = useState<number>(0.85);
-  const [radius, setRadius] = useState<number>(0.7);
-  const [speed, setSpeed] = useState<number>(0.4);
-  const [seed, setSeed] = useState<number>(42);
-  const [bgColor, setBgColor] = useState<string>("#05050a");
-  const [duration, setDuration] = useState<number>(10);
-  const [resolution, setResolution] = useState<string>("1280x720");
-  const [fps] = useState<number>(30);
+  // Mesh settings
+  const [colors, setColors] = useState<string[]>(DEFAULT.colors);
+  const [blur, setBlur] = useState(DEFAULT.blur);
+  const [intensity, setIntensity] = useState(DEFAULT.intensity);
+  const [radius, setRadius] = useState(DEFAULT.radius);
+  const [speed, setSpeed] = useState(DEFAULT.speed);
+  const [seed, setSeed] = useState(DEFAULT.seed);
+  const [bgColor, setBgColor] = useState(DEFAULT.bgColor);
 
-  // Studio States
-  const [isPaused, setIsPaused] = useState<boolean>(false);
-  const [activePreset, setActivePreset] = useState<string>("Aurora");
-  const [showPanel, setShowPanel] = useState<boolean>(true);
-  
-  // Pipeline status States
-  const [recordingStatus, setRecordingStatus] = useState<"idle" | "capturing" | "transcoding" | "done">("idle");
-  const [captureProgress, setCaptureProgress] = useState<number>(0);
-  const [transcodeProgress, setTranscodeProgress] = useState<number>(0);
+  // Export settings
+  const [duration, setDuration] = useState(10);
+  const [resolution, setResolution] = useState('1280x720');
+  const [customW, setCustomW] = useState(1920);
+  const [customH, setCustomH] = useState(1080);
+  const [fps, setFps] = useState(30);
+  const [seamlessLoop, setSeamlessLoop] = useState(false);
 
-  const W = parseInt(resolution.split("x")[0]);
-  const H = parseInt(resolution.split("x")[1]);
+  // UI state
+  const [isPaused, setIsPaused] = useState(false);
+  const [loopCount, setLoopCount] = useState(0);
+  const [showExportDropdown, setShowExportDropdown] = useState(false);
+  const [showLeftPanel, setShowLeftPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [activeThemeId, setActiveThemeId] = useState<string | null>('aurora-borealis');
 
-  // Load FFmpeg WASM on mount
+  // Pipeline — mp4 and gif share the same status so only one can run at a time
+  const [recordingStatus, setRecordingStatus] = useState<
+    'idle' | 'capturing' | 'transcoding' | 'capturing_gif' | 'encoding_gif' | 'done'
+  >('idle');
+  const [captureProgress, setCaptureProgress] = useState(0);
+  const [transcodeProgress, setTranscodeProgress] = useState(0);
+
+  // Custom themes
+  const { customThemes, saveTheme, deleteTheme, exportThemes, importThemes } = useCustomThemes();
+
+  // Derived dimensions
+  const W = useMemo(() => {
+    if (resolution === 'custom') return Math.max(100, customW);
+    return parseInt(resolution.split('x')[0]);
+  }, [resolution, customW]);
+  const H = useMemo(() => {
+    if (resolution === 'custom') return Math.max(100, customH);
+    return parseInt(resolution.split('x')[1]);
+  }, [resolution, customH]);
+
+  // Load FFmpeg WASM
   useEffect(() => {
-    const loadFFmpeg = async () => {
+    const load = async () => {
       setFfmpegLoading(true);
-      setFfmpegError(null);
       try {
         const ffmpeg = new FFmpeg();
         ffmpegRef.current = ffmpeg;
-
-        // Custom logs from FFmpeg compilation
-        ffmpeg.on("log", ({ message }) => {
-          console.log("[FFmpeg Log]", message);
-        });
-
-        // Handle transcoding progress feedback
-        ffmpeg.on("progress", ({ progress }) => {
-          setTranscodeProgress(Math.round(progress * 100));
-        });
-
-        const baseURL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
+        ffmpeg.on('progress', ({ progress }) => setTranscodeProgress(Math.round(progress * 100)));
+        const base = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
         await ffmpeg.load({
-          coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
-          wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm"),
+          coreURL: await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript'),
+          wasmURL: await toBlobURL(`${base}/ffmpeg-core.wasm`, 'application/wasm'),
         });
-
         setFfmpegLoaded(true);
-        console.log("ffmpeg.wasm pipeline loaded successfully!");
-      } catch (err: any) {
-        console.error("Failed to load ffmpeg.wasm:", err);
-        setFfmpegError(
-          "SharedArrayBuffer is disabled or CDN resources failed to load. Falling back to native .webm exports."
-        );
+      } catch {
+        setFfmpegError('SharedArrayBuffer unavailable — exporting as WebM fallback.');
       } finally {
         setFfmpegLoading(false);
       }
     };
-
-    loadFFmpeg();
+    load();
   }, []);
 
-  // Rebuild mathematical points when properties update
+  // Rebuild points — use seamless harmonics when the seamless loop mode is active
   useEffect(() => {
-    pointsRef.current = buildPoints(colors, seed, W, H);
-  }, [colors, seed, W, H]);
+    pointsRef.current = seamlessLoop
+      ? buildSeamlessPoints(colors, seed, W, H, duration, speed)
+      : buildPoints(colors, seed, W, H);
+  }, [colors, seed, W, H, seamlessLoop, duration, speed]);
 
-  // Live preview drawing loop
+  // Reset loop counter when the loop period changes
+  useEffect(() => {
+    tRef.current = 0;
+    setLoopCount(0);
+    if (progressBarRef.current) progressBarRef.current.style.width = '0%';
+    if (timeDisplayRef.current) timeDisplayRef.current.textContent =
+      seamlessLoop ? `0.0s / ${duration}s` : '0.0s';
+  }, [seamlessLoop, duration, speed]);
+
+  // Live preview loop — time-aware with seamless reset and DOM-ref updates
   useEffect(() => {
     const canvas = previewRef.current;
-    if (!canvas || isPaused || recordingStatus === "capturing") return;
-    
-    const ctx = canvas.getContext("2d");
+    if (!canvas || isPaused || recordingStatus === 'capturing' || recordingStatus === 'capturing_gif') return;
+    const ctx = canvas.getContext('2d');
     if (!ctx) return;
-
     let last = performance.now();
 
     const loop = (now: number) => {
-      const dt = (now - last) / 1000;
+      // Cap dt so a background tab regaining focus doesn't jump the animation
+      const dt = Math.min((now - last) / 1000, 0.05);
       last = now;
       tRef.current += dt * speed;
-      
+
+      if (seamlessLoop) {
+        const T = duration * speed;
+        if (tRef.current >= T) {
+          tRef.current -= T;
+          setLoopCount((c) => c + 1);
+        }
+        if (progressBarRef.current)
+          progressBarRef.current.style.width = `${(tRef.current / T) * 100}%`;
+      }
+
+      if (timeDisplayRef.current) {
+        const elapsed = (tRef.current / speed).toFixed(1);
+        timeDisplayRef.current.textContent = seamlessLoop
+          ? `${elapsed}s / ${duration}s`
+          : `${elapsed}s`;
+      }
+
       renderFrame(ctx, pointsRef.current, tRef.current, canvas.width, canvas.height, {
         blur: blur * (canvas.width / W),
         intensity,
@@ -230,656 +187,991 @@ export default function App() {
     };
 
     animRef.current = requestAnimationFrame(loop);
-    return () => {
-      if (animRef.current) cancelAnimationFrame(animRef.current);
-    };
-  }, [blur, intensity, radius, speed, bgColor, W, H, isPaused, recordingStatus]);
+    return () => { if (animRef.current) cancelAnimationFrame(animRef.current); };
+  }, [blur, intensity, radius, speed, bgColor, W, H, isPaused, recordingStatus, seamlessLoop, duration]);
 
-  // Handle manual frame render for static paused scenes
+  // Force render single frame when paused (also refreshes the time display)
   const forcePreviewRender = useCallback(() => {
     const canvas = previewRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderFrame(ctx, pointsRef.current, tRef.current, canvas.width, canvas.height, {
       blur: blur * (canvas.width / W),
-      intensity,
-      radius,
-      bgColor,
+      intensity, radius, bgColor,
     });
-  }, [blur, intensity, radius, bgColor, W]);
-
-  useEffect(() => {
-    if (isPaused) {
-      forcePreviewRender();
+    if (timeDisplayRef.current) {
+      const elapsed = (tRef.current / speed).toFixed(1);
+      timeDisplayRef.current.textContent = seamlessLoop
+        ? `${elapsed}s / ${duration}s`
+        : `${elapsed}s`;
     }
-  }, [isPaused, forcePreviewRender]);
+  }, [blur, intensity, radius, bgColor, W, speed, seamlessLoop, duration]);
 
-  // ── High-Quality MP4 Transcoding Pipeline ───────────────────────────────────
+  useEffect(() => { if (isPaused) forcePreviewRender(); }, [isPaused, forcePreviewRender]);
+
+  // ── Apply theme from library ────────────────────────────────────────────────
+  const applyTheme = useCallback((theme: Theme) => {
+    const s = theme.settings;
+    setColors(s.colors);
+    setBlur(s.blur);
+    setIntensity(s.intensity);
+    setRadius(s.radius);
+    setSpeed(s.speed);
+    setSeed(s.seed);
+    setBgColor(s.bgColor);
+    setActiveThemeId(theme.id);
+    setShowLibrary(false);
+  }, []);
+
+  // ── Save custom theme ───────────────────────────────────────────────────────
+  const handleSaveTheme = useCallback(() => {
+    const theme = saveTheme(saveName, { colors, blur, intensity, radius, speed, seed, bgColor });
+    setActiveThemeId(theme.id);
+    setShowSaveModal(false);
+    setSaveName('');
+  }, [saveName, colors, blur, intensity, radius, speed, seed, bgColor, saveTheme]);
+
+  // ── Export file naming ──────────────────────────────────────────────────────
+  // Returns: aethermesh_{theme-slug}_{dims}.{ext}
+  const getExportName = useCallback((ext: string, dims: string): string => {
+    const allThemes = [...LIBRARY_THEMES, ...customThemes];
+    const match = allThemes.find((t) => t.id === activeThemeId);
+    const rawName = match ? match.name : 'custom';
+    const slug = rawName.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+    return `aethermesh_${slug}_${dims}.${ext}`;
+  }, [activeThemeId, customThemes]);
+
+  // ── PNG still export ────────────────────────────────────────────────────────
+  const exportPNG = useCallback(() => {
+    const offscreen = document.createElement('canvas');
+    offscreen.width = W;
+    offscreen.height = H;
+    const ctx = offscreen.getContext('2d');
+    if (!ctx) return;
+    const pts = buildPoints(colors, seed, W, H);
+    renderFrame(ctx, pts, tRef.current, W, H, { blur, intensity, radius, bgColor });
+    offscreen.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = getExportName('png', `${W}x${H}_still`);
+      a.click();
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  }, [colors, seed, blur, intensity, radius, bgColor, W, H, getExportName]);
+
+  // ── MP4 export pipeline ─────────────────────────────────────────────────────
   const startExportPipeline = useCallback(async () => {
     const exportCanvas = canvasRef.current;
     if (!exportCanvas) return;
-    
-    const ctx = exportCanvas.getContext("2d");
+    const ctx = exportCanvas.getContext('2d');
     if (!ctx) return;
 
-    // Set output canvas to exact full-fidelity target resolution
     exportCanvas.width = W;
     exportCanvas.height = H;
 
-    // Rebuild independent high-res movement parameters
-    const pts = buildPoints(colors, seed, W, H);
+    const pts = seamlessLoop
+      ? buildSeamlessPoints(colors, seed, W, H, duration, speed)
+      : buildPoints(colors, seed, W, H);
+
     const totalFrames = duration * fps;
     let currentFrame = 0;
     let t = 0;
 
     chunksRef.current = [];
-    setRecordingStatus("capturing");
+    setRecordingStatus('capturing');
     setCaptureProgress(0);
     setTranscodeProgress(0);
 
-    // Capture Canvas stream at maximum quality settings
     const stream = exportCanvas.captureStream(fps);
     const recorder = new MediaRecorder(stream, {
-      mimeType: "video/webm;codecs=vp9",
-      videoBitsPerSecond: 16_000_000, // Ultra high bitrate for crisp details
+      mimeType: 'video/webm;codecs=vp9',
+      videoBitsPerSecond: 16_000_000,
     });
-    
     recorderRef.current = recorder;
 
     recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) {
-        chunksRef.current.push(e.data);
-      }
+      if (e.data?.size > 0) chunksRef.current.push(e.data);
     };
 
     recorder.onstop = async () => {
-      const webmBlob = new Blob(chunksRef.current, { type: "video/webm" });
-      
-      // FALLBACK ROUTINE: If ffmpeg didn't load, instantly download the raw WebM file
+      const webmBlob = new Blob(chunksRef.current, { type: 'video/webm' });
+      const fileName = getExportName('mp4', `${W}x${H}_${fps}fps_${duration}s`);
+
       if (!ffmpegRef.current || !ffmpegLoaded) {
-        setRecordingStatus("done");
-        const fallbackUrl = URL.createObjectURL(webmBlob);
-        const a = document.createElement("a");
-        a.href = fallbackUrl;
-        a.download = `aether_${Date.now()}.webm`;
-        a.click();
-        URL.revokeObjectURL(fallbackUrl);
-        setTimeout(() => setRecordingStatus("idle"), 1500);
-        return;
-      }
-
-      // FFmpeg Transcoding Step
-      try {
-        setRecordingStatus("transcoding");
-        const ffmpeg = ffmpegRef.current;
-        
-        // Write WebM blob to local memory filesystem
-        const inputData = new Uint8Array(await webmBlob.arrayBuffer());
-        await ffmpeg.writeFile("input.webm", inputData);
-
-        // Compile to premium highly-compatible MP4 (h264, yuv420p)
-        await ffmpeg.exec([
-          "-i", "input.webm",
-          "-c:v", "libx264",
-          "-pix_fmt", "yuv420p",
-          "-b:v", "12M",          // High bitrate for perfect details
-          "-preset", "medium",
-          "output.mp4"
-        ]);
-
-        // Read compiled MP4 file
-        const data = await ffmpeg.readFile("output.mp4");
-        const mp4Blob = new Blob([data as any], { type: "video/mp4" });
-
-        // Trigger immediate browser download
-        const downloadUrl = URL.createObjectURL(mp4Blob);
-        const a = document.createElement("a");
-        a.href = downloadUrl;
-        a.download = `aether_mesh_${W}x${H}_${Date.now()}.mp4`;
-        a.click();
-        URL.revokeObjectURL(downloadUrl);
-        
-        setRecordingStatus("done");
-        // Clear files from ffmpeg virtual memory
-        await ffmpeg.deleteFile("input.webm");
-        await ffmpeg.deleteFile("output.mp4");
-        
-        setTimeout(() => setRecordingStatus("idle"), 2000);
-      } catch (err) {
-        console.error("FFmpeg transcoding failed:", err);
-        setRecordingStatus("done");
-        
-        // Final disaster recovery download WebM if transcode fails
+        setRecordingStatus('done');
         const url = URL.createObjectURL(webmBlob);
-        const a = document.createElement("a");
+        const a = document.createElement('a');
         a.href = url;
-        a.download = `aether_fallback_${Date.now()}.webm`;
+        a.download = fileName.replace('.mp4', '.webm');
         a.click();
         URL.revokeObjectURL(url);
-        
-        setTimeout(() => setRecordingStatus("idle"), 2000);
-      }
-    };
-
-    // Begin capturing canvas output
-    recorder.start();
-
-    // Custom frame-by-frame renderer loops independent of window requestAnimationFrame (no drop frames)
-    const renderInterval = 1000 / fps;
-    const renderNextFrame = () => {
-      if (currentFrame >= totalFrames) {
-        recorder.stop();
+        setTimeout(() => setRecordingStatus('idle'), 1500);
         return;
       }
-      
-      // Increment math phase exactly relative to set framerate
-      t += speed / fps;
-      renderFrame(ctx, pts, t, W, H, { blur, intensity, radius, bgColor });
-      
-      currentFrame++;
-      setCaptureProgress(Math.round((currentFrame / totalFrames) * 100));
-      
-      setTimeout(renderNextFrame, renderInterval);
+
+      try {
+        setRecordingStatus('transcoding');
+        const ffmpeg = ffmpegRef.current;
+        await ffmpeg.writeFile('input.webm', new Uint8Array(await webmBlob.arrayBuffer()));
+        await ffmpeg.exec([
+          '-i', 'input.webm',
+          '-c:v', 'libx264',
+          '-pix_fmt', 'yuv420p',
+          '-b:v', '12M',
+          '-preset', 'medium',
+          'output.mp4',
+        ]);
+        const data = await ffmpeg.readFile('output.mp4');
+        const mp4Blob = new Blob([data as any], { type: 'video/mp4' });
+        const url = URL.createObjectURL(mp4Blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        URL.revokeObjectURL(url);
+        setRecordingStatus('done');
+        await ffmpeg.deleteFile('input.webm');
+        await ffmpeg.deleteFile('output.mp4');
+        setTimeout(() => setRecordingStatus('idle'), 2000);
+      } catch (err) {
+        console.error('FFmpeg error:', err);
+        setRecordingStatus('done');
+        const url = URL.createObjectURL(webmBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName.replace('.mp4', '_fallback.webm');
+        a.click();
+        URL.revokeObjectURL(url);
+        setTimeout(() => setRecordingStatus('idle'), 2000);
+      }
     };
 
+    recorder.start();
+    const renderInterval = 1000 / fps;
+    const renderNextFrame = () => {
+      if (currentFrame >= totalFrames) { recorder.stop(); return; }
+      t += speed / fps;
+      renderFrame(ctx, pts, t, W, H, { blur, intensity, radius, bgColor });
+      currentFrame++;
+      setCaptureProgress(Math.round((currentFrame / totalFrames) * 100));
+      setTimeout(renderNextFrame, renderInterval);
+    };
     renderNextFrame();
-  }, [colors, seed, blur, intensity, radius, speed, bgColor, duration, fps, W, H, ffmpegLoaded]);
+  }, [colors, seed, blur, intensity, radius, speed, bgColor, duration, fps, W, H, seamlessLoop, ffmpegLoaded, getExportName]);
 
-  // Color modifiers
-  const addColor = () => {
-    if (colors.length < 10) {
-      setColors([...colors, "#a855f7"]);
+  // ── GIF export pipeline ─────────────────────────────────────────────────────
+  // GIF always loops seamlessly. Uses the same Resolution / FPS / Duration as the video pipeline.
+  const startGifExport = useCallback(async () => {
+    if (!ffmpegRef.current || !ffmpegLoaded) {
+      alert('FFmpeg.wasm is not loaded yet — GIF export requires it. Please wait and try again.');
+      return;
     }
-  };
 
-  const removeColor = (idx: number) => {
-    if (colors.length > 2) {
-      setColors(colors.filter((_, i) => i !== idx));
-    }
-  };
+    // Dimensions must be even (required by GIF palettegen)
+    const gifW = W % 2 === 0 ? W : W - 1;
+    const gifH = H % 2 === 0 ? H : H - 1;
 
-  const updateColor = (idx: number, val: string) => {
-    setColors(colors.map((c, i) => (i === idx ? val : c)));
-  };
+    const offscreen = document.createElement('canvas');
+    offscreen.width  = gifW;
+    offscreen.height = gifH;
+    const ctx = offscreen.getContext('2d');
+    if (!ctx) return;
 
-  const applyPreset = (name: string) => {
-    setColors(PRESETS[name]);
-    setActivePreset(name);
-  };
+    // GIF is always seamless regardless of the seamlessLoop toggle
+    const pts = buildSeamlessPoints(colors, seed, gifW, gifH, duration, speed);
+    const totalFrames = duration * fps;
+    let currentFrame = 0;
+    let t = 0;
 
-  const togglePlayback = () => {
-    setIsPaused(!isPaused);
-  };
+    chunksRef.current = [];
+    setRecordingStatus('capturing_gif');
+    setCaptureProgress(0);
+    setTranscodeProgress(0);
 
-  const randomizeAll = () => {
-    const newSeed = Math.floor(Math.random() * 999) + 1;
-    setSeed(newSeed);
-    
-    // Choose 3-6 random colors
-    const numColors = 3 + Math.floor(Math.random() * 4);
-    const pool = ["#a855f7", "#ec4899", "#3b82f6", "#10b981", "#f59e0b", "#ff6b6b", "#ff9ff3", "#54a0ff", "#c4e538", "#ff0090", "#00ffff"];
-    const shuffled = [...pool].sort(() => 0.5 - Math.random());
-    setColors(shuffled.slice(0, numColors));
-    setActivePreset("Custom");
-  };
+    const stream = offscreen.captureStream(fps);
+    const recorder = new MediaRecorder(stream, {
+      mimeType: 'video/webm;codecs=vp9',
+      videoBitsPerSecond: 6_000_000,
+    });
+    recorderRef.current = recorder;
+
+    recorder.ondataavailable = (e) => {
+      if (e.data?.size > 0) chunksRef.current.push(e.data);
+    };
+
+    recorder.onstop = async () => {
+      const webmBlob = new Blob(chunksRef.current, { type: 'video/webm' });
+      const fileName = getExportName('gif', `${gifW}x${gifH}_${fps}fps_${duration}s`);
+
+      try {
+        setRecordingStatus('encoding_gif');
+        const ffmpeg = ffmpegRef.current!;
+        await ffmpeg.writeFile('gif_in.webm', new Uint8Array(await webmBlob.arrayBuffer()));
+
+        // Two-pass palettegen for best 256-color quality
+        await ffmpeg.exec([
+          '-i', 'gif_in.webm',
+          '-vf', `fps=${fps},split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
+          '-loop', '0',
+          'output.gif',
+        ]);
+
+        const data = await ffmpeg.readFile('output.gif');
+        const gifBlob = new Blob([data as any], { type: 'image/gif' });
+        const url = URL.createObjectURL(gifBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        URL.revokeObjectURL(url);
+        setRecordingStatus('done');
+        await ffmpeg.deleteFile('gif_in.webm');
+        await ffmpeg.deleteFile('output.gif');
+        setTimeout(() => setRecordingStatus('idle'), 2000);
+      } catch (err) {
+        console.error('GIF encoding error:', err);
+        setRecordingStatus('done');
+        setTimeout(() => setRecordingStatus('idle'), 2000);
+      }
+    };
+
+    recorder.start();
+    const renderInterval = 1000 / fps;
+    const renderNextFrame = () => {
+      if (currentFrame >= totalFrames) { recorder.stop(); return; }
+      t += speed / fps;
+      renderFrame(ctx, pts, t, gifW, gifH, {
+        blur: blur * (gifW / W),
+        intensity, radius, bgColor,
+      });
+      currentFrame++;
+      setCaptureProgress(Math.round((currentFrame / totalFrames) * 100));
+      setTimeout(renderNextFrame, renderInterval);
+    };
+    renderNextFrame();
+  }, [colors, seed, blur, intensity, radius, speed, bgColor, duration, fps, W, H, ffmpegLoaded, getExportName]);
+
+  // ── Color helpers ───────────────────────────────────────────────────────────
+  const addColor = () => { if (colors.length < 10) setColors([...colors, '#a855f7']); };
+  const removeColor = (i: number) => { if (colors.length > 2) setColors(colors.filter((_, idx) => idx !== i)); };
+  const updateColor = (i: number, val: string) => setColors(colors.map((c, idx) => (idx === i ? val : c)));
+  const randomizeAll = useCallback(() => {
+    setSeed(Math.floor(Math.random() * 999) + 1);
+    const pool = ['#a855f7','#ec4899','#3b82f6','#10b981','#f59e0b','#ff6b6b','#ff9ff3','#54a0ff','#c4e538','#ff0090','#00ffff','#00ff88','#7700ff','#ff6600','#00e5ff'];
+    const count = 3 + Math.floor(Math.random() * 4);
+    setColors([...pool].sort(() => 0.5 - Math.random()).slice(0, count));
+    setActiveThemeId(null);
+  }, []);
+
+  // ── Keyboard shortcuts ──────────────────────────────────────────────────────
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (showSaveModal) return;
+      switch (e.key) {
+        case ' ':
+          e.preventDefault();
+          setIsPaused((p) => !p);
+          break;
+        case 'r': case 'R': randomizeAll(); break;
+        case 'l': case 'L': setShowLibrary((v) => !v); break;
+        case '[': setShowLeftPanel((v) => !v); break;
+        case ']': setShowRightPanel((v) => !v); break;
+        case 'Escape': setShowLibrary(false); break;
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [randomizeAll, showSaveModal]);
 
   return (
     <div className="flex h-screen w-screen bg-[#050508] text-slate-100 font-sans select-none overflow-hidden relative">
-      
-      {/* Background Ambience Glow */}
+
+      {/* Background Ambience */}
       <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] rounded-full bg-purple-500/5 blur-[120px] pointer-events-none" />
       <div className="absolute bottom-1/4 right-1/4 w-[500px] h-[500px] rounded-full bg-pink-500/5 blur-[120px] pointer-events-none" />
 
-      {/* Canvas for High-Res Recording (Hidden in production viewport) */}
+      {/* Hidden high-res export canvas */}
       <canvas ref={canvasRef} className="hidden" />
 
-      {/* Main Studio Viewport */}
+      {/* Theme Library Modal */}
+      <ThemeLibrary
+        isOpen={showLibrary}
+        activeThemeId={activeThemeId}
+        currentSettings={{ colors, blur, intensity, radius, speed, seed, bgColor }}
+        customThemes={customThemes}
+        onClose={() => setShowLibrary(false)}
+        onApply={applyTheme}
+        onDeleteCustom={deleteTheme}
+        onExportCustom={exportThemes}
+        onImportCustom={importThemes}
+      />
+
+      {/* Save Custom Theme Modal */}
+      {showSaveModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowSaveModal(false)} />
+          <div className="relative z-10 w-80 rounded-2xl bg-[#0d0d18] border border-white/10 p-6 shadow-2xl flex flex-col gap-4">
+            <div className="flex items-center gap-2">
+              <Save className="w-4 h-4 text-purple-400" />
+              <h3 className="font-semibold text-sm text-white">Save to Library</h3>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-mono text-slate-500 uppercase tracking-widest">Theme Name</label>
+              <input
+                autoFocus
+                type="text"
+                value={saveName}
+                onChange={(e) => setSaveName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleSaveTheme(); }}
+                placeholder="e.g. My Dark Nebula..."
+                className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-200 placeholder-slate-600 outline-none focus:border-purple-500/50 transition-colors"
+              />
+            </div>
+            {/* Mini preview of current colors */}
+            <div className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/3 border border-white/5">
+              {colors.map((c, i) => (
+                <div key={i} className="w-4 h-4 rounded-full border border-black/20" style={{ backgroundColor: c }} />
+              ))}
+              <span className="text-[10px] text-slate-600 ml-auto font-mono">{colors.length} colors</span>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => { setShowSaveModal(false); setSaveName(''); }}
+                className="flex-1 py-2 rounded-lg bg-white/5 border border-white/8 text-xs text-slate-400 hover:text-slate-200 hover:bg-white/10 transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveTheme}
+                disabled={!saveName.trim()}
+                className="flex-1 py-2 rounded-lg bg-gradient-to-r from-purple-600 to-pink-600 text-xs text-white font-semibold disabled:opacity-40 disabled:cursor-not-allowed hover:from-purple-500 hover:to-pink-500 transition-all"
+              >
+                Save Theme
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
+      {/* LEFT SIDEBAR — Mesh Studio                                              */}
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
+      {showLeftPanel ? (
+        <aside className="w-72 h-full border-r border-white/5 bg-[#07070d] flex flex-col flex-shrink-0 z-20">
+
+          {/* Header */}
+          <div className="flex items-center justify-between px-4 py-3 border-b border-white/5 bg-[#07070d]">
+            <div className="flex items-center gap-2">
+              <div className="w-1 h-4 rounded-full bg-gradient-to-b from-purple-500 to-violet-600" />
+              <h2 className="text-[10px] font-bold uppercase tracking-widest text-slate-300">Mesh Studio</h2>
+            </div>
+            <button
+              onClick={() => setShowLeftPanel(false)}
+              className="p-1.5 rounded-lg bg-white/3 hover:bg-white/8 border border-white/5 text-slate-500 hover:text-slate-300 transition-all"
+              title="Collapse [ "
+            >
+              <PanelLeft className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Scrollable content */}
+          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+
+            {/* ── Active Theme ─────────────────────────────────────────────── */}
+            <div className="rounded-xl overflow-hidden border border-purple-500/15 bg-purple-950/10">
+              <div className="flex items-center gap-2 px-3 py-2 bg-purple-500/5 border-b border-purple-500/10">
+                <Layers className="w-3 h-3 text-purple-400" />
+                <span className="text-[10px] font-bold uppercase tracking-widest text-purple-300/80 flex-1">Active Theme</span>
+              </div>
+              <div className="p-3 space-y-2">
+                <button
+                  onClick={() => setShowLibrary(true)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-purple-500/8 hover:bg-purple-500/15 border border-purple-500/20 hover:border-purple-500/40 text-xs transition-all group"
+                >
+                  <span className="text-slate-200 font-semibold truncate">
+                    {activeThemeId
+                      ? (() => {
+                          const all = [...LIBRARY_THEMES, ...customThemes];
+                          return all.find((t) => t.id === activeThemeId)?.name ?? 'Custom (Unsaved)';
+                        })()
+                      : 'Custom (Unsaved)'}
+                  </span>
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    {colors.slice(0, 4).map((c, i) => (
+                      <div key={i} className="w-2.5 h-2.5 rounded-full border border-black/30 shadow-sm" style={{ backgroundColor: c }} />
+                    ))}
+                    <BookOpen className="w-3 h-3 text-purple-400 ml-1 group-hover:scale-110 transition-transform" />
+                  </div>
+                </button>
+                <button
+                  onClick={() => { setSaveName(''); setShowSaveModal(true); }}
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/3 hover:bg-white/7 border border-white/8 text-[10px] text-slate-400 hover:text-slate-200 transition-all"
+                >
+                  <Save className="w-3 h-3" />
+                  <span>Save as Custom Theme</span>
+                </button>
+              </div>
+            </div>
+
+            {/* ── Mesh Points ──────────────────────────────────────────────── */}
+            <div className="rounded-xl overflow-hidden border border-violet-500/15 bg-violet-950/10">
+              <div className="flex items-center gap-2 px-3 py-2 bg-violet-500/5 border-b border-violet-500/10">
+                <Sparkles className="w-3 h-3 text-violet-400" />
+                <span className="text-[10px] font-bold uppercase tracking-widest text-violet-300/80 flex-1">Mesh Points</span>
+                <span className="text-[9px] font-mono text-violet-400/60 bg-violet-500/10 px-1.5 py-0.5 rounded-md">{colors.length}</span>
+                {colors.length < 10 && (
+                  <button
+                    onClick={addColor}
+                    className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-violet-500/15 border border-violet-500/30 text-[9px] text-violet-300 hover:bg-violet-500/25 transition-all"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>Add</span>
+                  </button>
+                )}
+              </div>
+              <div className="p-3">
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                  {colors.map((c, i) => (
+                    <div key={i} className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-black/20 border border-white/4 group/color hover:border-white/8 transition-all">
+                      <div className="relative w-6 h-6 rounded-md overflow-hidden border border-white/10 flex-shrink-0 shadow-sm">
+                        <div className="absolute inset-0" style={{ backgroundColor: c }} />
+                        <input
+                          type="color"
+                          value={c}
+                          onChange={(e) => updateColor(i, e.target.value)}
+                          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full scale-150"
+                        />
+                      </div>
+                      <span className="font-mono text-[10px] text-slate-400 flex-1 uppercase tracking-wider">{c}</span>
+                      {colors.length > 2 && (
+                        <button
+                          onClick={() => removeColor(i)}
+                          className="opacity-0 group-hover/color:opacity-100 p-0.5 text-slate-600 hover:text-rose-400 transition-all"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* ── Motion System ─────────────────────────────────────────────── */}
+            <div className="rounded-xl overflow-hidden border border-blue-500/15 bg-blue-950/10">
+              <div className="flex items-center gap-2 px-3 py-2 bg-blue-500/5 border-b border-blue-500/10">
+                <Play className="w-3 h-3 text-blue-400" />
+                <span className="text-[10px] font-bold uppercase tracking-widest text-blue-300/80 flex-1">Motion System</span>
+                <span className="text-[9px] font-mono text-blue-400/60">{speed.toFixed(2)}x</span>
+              </div>
+              <div className="p-3 space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-mono">
+                    <span className="text-slate-400">Flow Speed</span>
+                    <span className="text-blue-400 font-semibold">{speed.toFixed(2)}x</span>
+                  </div>
+                  <input type="range" min="0.05" max="2.00" step="0.05" value={speed} onChange={(e) => setSpeed(parseFloat(e.target.value))} className="w-full" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-mono">
+                    <span className="text-slate-400">Motion Seed</span>
+                    <span className="text-blue-400 font-semibold">#{seed}</span>
+                  </div>
+                  <input type="range" min="1" max="999" step="1" value={seed} onChange={(e) => setSeed(parseInt(e.target.value))} className="w-full" />
+                </div>
+              </div>
+            </div>
+
+            {/* ── Rendering Engine ─────────────────────────────────────────── */}
+            <div className="rounded-xl overflow-hidden border border-slate-500/15 bg-slate-900/20">
+              <div className="flex items-center gap-2 px-3 py-2 bg-slate-500/5 border-b border-slate-500/10">
+                <Monitor className="w-3 h-3 text-slate-400" />
+                <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400/80 flex-1">Rendering Engine</span>
+              </div>
+              <div className="p-3 space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-mono">
+                    <span className="text-slate-400">Blur Radius</span>
+                    <span className="text-slate-300 font-semibold">{blur}px</span>
+                  </div>
+                  <input type="range" min="0" max="200" step="5" value={blur} onChange={(e) => setBlur(parseInt(e.target.value))} className="w-full" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-mono">
+                    <span className="text-slate-400">Color Intensity</span>
+                    <span className="text-slate-300 font-semibold">{intensity.toFixed(2)}</span>
+                  </div>
+                  <input type="range" min="0.10" max="1.50" step="0.05" value={intensity} onChange={(e) => setIntensity(parseFloat(e.target.value))} className="w-full" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-mono">
+                    <span className="text-slate-400">Blob Scale</span>
+                    <span className="text-slate-300 font-semibold">{radius.toFixed(2)}</span>
+                  </div>
+                  <input type="range" min="0.20" max="1.80" step="0.05" value={radius} onChange={(e) => setRadius(parseFloat(e.target.value))} className="w-full" />
+                </div>
+                <div className="flex items-center justify-between p-2 rounded-lg bg-black/30 border border-white/5">
+                  <div className="flex items-center gap-2">
+                    <div className="relative w-6 h-6 rounded-md overflow-hidden border border-white/10 shadow-sm">
+                      <div className="absolute inset-0" style={{ backgroundColor: bgColor }} />
+                      <input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} className="absolute inset-0 opacity-0 cursor-pointer w-full h-full scale-150" />
+                    </div>
+                    <span className="text-[10px] text-slate-400">Background</span>
+                  </div>
+                  <span className="font-mono text-[10px] text-slate-500 uppercase">{bgColor}</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          {/* Footer */}
+          <div className="px-4 py-2.5 border-t border-white/5 bg-black/20 flex items-center justify-between">
+            <span className="text-[9px] font-mono text-slate-600">Canvas 2D</span>
+            <span className="text-[9px] font-mono text-slate-600">{colors.length} points · seed #{seed}</span>
+          </div>
+        </aside>
+      ) : (
+        /* ── Left collapsed rail ────────────────────────────────────────────── */
+        <div className="w-11 h-full border-r border-white/5 bg-[#07070d] flex flex-col items-center flex-shrink-0 z-20 py-3 gap-3">
+          <button
+            onClick={() => setShowLeftPanel(true)}
+            className="p-2 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 hover:border-purple-500/40 text-purple-400 hover:text-purple-300 transition-all"
+            title="Expand Mesh panel [ "
+          >
+            <PanelLeft className="w-3.5 h-3.5" />
+          </button>
+          <div className="w-5 h-px bg-white/5" />
+          {/* Active colors preview */}
+          <div className="flex flex-col gap-1.5">
+            {colors.slice(0, 6).map((c, i) => (
+              <div key={i} className="w-4 h-4 rounded-full border border-black/30 shadow-sm" style={{ backgroundColor: c }} />
+            ))}
+          </div>
+          <div className="flex-1" />
+          {/* Section icons */}
+          <div title="Theme"><Layers className="w-3.5 h-3.5 text-slate-700" /></div>
+          <div title="Points"><Sparkles className="w-3.5 h-3.5 text-slate-700" /></div>
+          <div title="Motion"><Play className="w-3.5 h-3.5 text-slate-700" /></div>
+          <div title="Rendering"><Monitor className="w-3.5 h-3.5 text-slate-700" /></div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
+      {/* STUDIO VIEWPORT — center                                                 */}
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
       <div className="flex-1 flex flex-col min-w-0 relative">
-        
-        {/* Sleek Top Navbar */}
-        <header className="h-16 border-b border-white/5 flex items-center justify-between px-8 bg-[#07070d]/60 backdrop-blur-md z-10">
+
+        {/* Navbar */}
+        <header className="h-14 border-b border-white/5 flex items-center justify-between px-5 bg-[#07070d]/60 backdrop-blur-md z-10">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-purple-600 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
-              <Sparkles className="w-4.5 h-4.5 text-white animate-pulse" />
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-purple-600 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
+              <Sparkles className="w-3.5 h-3.5 text-white animate-pulse" />
             </div>
             <div>
               <span className="font-bold tracking-widest text-sm bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
                 AETHERM_ESH
               </span>
               <span className="text-[10px] text-purple-400/80 font-mono tracking-wider ml-2 bg-purple-950/40 border border-purple-500/20 px-1.5 py-0.5 rounded uppercase">
-                Studio V1.2.0
+                Studio V2.0
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            {/* Keyboard hints */}
+            <div className="hidden xl:flex items-center gap-1 mr-2">
+              {[['Space','Pause'],['R','Random'],['L','Library'],['[','Mesh'],[']','Export']].map(([key, label]) => (
+                <span key={key} className="flex items-center gap-1 text-[9px] font-mono text-slate-600 px-1.5 py-0.5 rounded bg-white/3 border border-white/5">
+                  <kbd className="text-slate-500">{key}</kbd>
+                  <span>{label}</span>
+                </span>
+              ))}
+            </div>
+
             <button
-              onClick={randomizeAll}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 text-xs text-slate-300 transition-all active:scale-95"
-              title="Generate entirely random seed and palette"
+              onClick={() => setShowLibrary(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 hover:border-purple-500/40 text-xs text-purple-300 transition-all active:scale-95"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Randomize Studio</span>
+              <BookOpen className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Library</span>
             </button>
 
             <button
-              onClick={() => setShowPanel(!showPanel)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs transition-all active:scale-95 ${
-                showPanel
-                  ? "bg-purple-500/10 border-purple-500/30 text-purple-300"
-                  : "bg-white/5 border-white/5 text-slate-300 hover:bg-white/10"
-              }`}
+              onClick={randomizeAll}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 hover:border-white/10 text-xs text-slate-300 transition-all active:scale-95"
+              title="Randomize (R)"
             >
-              <Settings className="w-3.5 h-3.5" />
-              <span>{showPanel ? "Collapse Interface" : "Expand Interface"}</span>
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Random</span>
             </button>
           </div>
         </header>
 
-        {/* Dynamic Studio Stage */}
-        <div className="flex-1 flex items-center justify-center p-8 relative">
-          
-          {/* Centered Canvas Container with responsive neon glow */}
-          <div className="relative group">
-            <div className="absolute -inset-0.5 bg-gradient-to-r from-purple-600 to-pink-600 rounded-2xl opacity-30 blur-2xl group-hover:opacity-40 transition-opacity duration-700 pointer-events-none" />
-            
+        {/* Canvas stage */}
+        <div className="flex-1 flex items-center justify-center p-6 relative">
+          <div className="relative">
+            {/* Glow */}
+            <div className="absolute -inset-0.5 bg-gradient-to-r from-purple-600 to-pink-600 rounded-2xl opacity-30 blur-2xl pointer-events-none" />
+
+            {/* Canvas card */}
             <div className="relative rounded-xl overflow-hidden border border-white/10 bg-[#0d0d15] shadow-2xl flex flex-col">
               <canvas
                 ref={previewRef}
                 width={854}
                 height={480}
-                className="max-w-[70vw] max-h-[55vh] object-contain block transition-transform duration-300"
+                className="max-w-[70vw] max-h-[55vh] object-contain block"
               />
 
-              {/* In-Preview Interactive Controls HUD */}
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 rounded-full bg-[#0a0a0f]/80 border border-white/10 backdrop-blur-md opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                <button
-                  onClick={togglePlayback}
-                  className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-white transition-all active:scale-90"
-                  title={isPaused ? "Play Live Mesh" : "Pause Live Mesh"}
-                >
-                  {isPaused ? <Play className="w-4 h-4 text-emerald-400 fill-emerald-400/20" /> : <Pause className="w-4 h-4" />}
-                </button>
-                <div className="w-[1px] h-4 bg-white/10 mx-1" />
-                <span className="text-[10px] font-mono text-slate-400">
-                  {resolution} @ {fps}FPS
-                </span>
+              {/* Progress bar — always visible, fills relative to loop period */}
+              <div className="h-[2px] bg-white/5">
+                <div
+                  ref={progressBarRef}
+                  className={`h-full transition-none ${seamlessLoop ? 'bg-gradient-to-r from-purple-500 to-pink-500' : 'bg-white/10'}`}
+                  style={{ width: seamlessLoop ? '0%' : '100%' }}
+                />
               </div>
-            </div>
-          </div>
 
-          {/* Left Side Status Floating Tags */}
-          <div className="absolute bottom-6 left-8 flex flex-col gap-2 pointer-events-none">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/40 border border-white/5 backdrop-blur-md">
-              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-[10px] font-mono text-slate-300">Web Audio Context: Idle</span>
+              {/* Controls bar */}
+              <div className="flex items-center justify-between px-3 py-2 bg-[#08080f] border-t border-white/5">
+                {/* Left: play/pause + loop badge */}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setIsPaused((p) => !p)}
+                    className="w-7 h-7 rounded-full bg-white/6 hover:bg-white/12 flex items-center justify-center transition-all active:scale-90"
+                    title="Play / Pause (Space)"
+                  >
+                    {isPaused
+                      ? <Play className="w-3 h-3 text-emerald-400 fill-emerald-400/20" />
+                      : <Pause className="w-3 h-3 text-slate-300" />}
+                  </button>
+
+                  {seamlessLoop && (
+                    <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">
+                      <Infinity className="w-2.5 h-2.5 text-emerald-400" />
+                      <span className="text-[9px] font-mono text-emerald-400">
+                        {loopCount > 0 ? `${loopCount}×` : 'loop'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Center: timestamp */}
+                <span
+                  ref={timeDisplayRef}
+                  className="text-[10px] font-mono text-slate-500 tabular-nums"
+                >
+                  {seamlessLoop ? `0.0s / ${duration}s` : '0.0s'}
+                </span>
+
+                {/* Right: resolution + ffmpeg indicator */}
+                <div className="flex items-center gap-2">
+                  <span className="text-[9px] font-mono text-slate-700">{W}×{H} · {fps}fps</span>
+                  {ffmpegLoaded ? (
+                    <div className="w-1.5 h-1.5 rounded-full bg-purple-500" title="FFmpeg H.264" />
+                  ) : ffmpegLoading ? (
+                    <span title="FFmpeg loading"><Loader2 className="w-2.5 h-2.5 text-amber-500 animate-spin" /></span>
+                  ) : (
+                    <span title="WebM fallback"><AlertTriangle className="w-2.5 h-2.5 text-rose-500" /></span>
+                  )}
+                </div>
+              </div>
             </div>
-            {ffmpegLoaded ? (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/40 border border-purple-500/20 backdrop-blur-md">
-                <div className="w-2 h-2 rounded-full bg-purple-500" />
-                <span className="text-[10px] font-mono text-purple-300">FFmpeg.wasm: H.264 Pipeline Active</span>
-              </div>
-            ) : ffmpegLoading ? (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/40 border border-amber-500/20 backdrop-blur-md">
-                <Loader2 className="w-3 h-3 text-amber-500 animate-spin" />
-                <span className="text-[10px] font-mono text-amber-300">FFmpeg.wasm: Initializing...</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/40 border border-red-500/20 backdrop-blur-md">
-                <AlertTriangle className="w-3 h-3 text-rose-500" />
-                <span className="text-[10px] font-mono text-rose-400">FFmpeg.wasm: Native WebM Fallback</span>
-              </div>
-            )}
           </div>
         </div>
       </div>
 
-      {/* Control Studio Sidebar Panel (Right Column) */}
-      {showPanel && (
-        <aside className="w-80 h-full border-l border-white/5 bg-[#07070d]/80 backdrop-blur-md flex flex-col flex-shrink-0 z-20">
-          
-          {/* Studio Panel Menu Header */}
-          <div className="p-5 border-b border-white/5 flex items-center justify-between">
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
+      {/* RIGHT SIDEBAR — Export Pipeline                                          */}
+      {/* ══════════════════════════════════════════════════════════════════════════ */}
+      {showRightPanel ? (
+        <aside className="w-72 h-full border-l border-white/5 bg-[#07070d] flex flex-col flex-shrink-0 z-20">
+
+          {/* Header */}
+          <div className="flex items-center justify-between px-4 py-3 border-b border-white/5 bg-[#07070d]">
+            <button
+              onClick={() => setShowRightPanel(false)}
+              className="p-1.5 rounded-lg bg-white/3 hover:bg-white/8 border border-white/5 text-slate-500 hover:text-slate-300 transition-all"
+              title="Collapse ]"
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+            </button>
             <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-purple-400" />
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">Studio Panel</h2>
+              <h2 className="text-[10px] font-bold uppercase tracking-widest text-slate-300">Export Pipeline</h2>
+              <div className="w-1 h-4 rounded-full bg-gradient-to-b from-pink-500 to-purple-600" />
             </div>
-            <span className="text-[9px] font-mono text-slate-500 uppercase">Interactive control</span>
           </div>
 
-          {/* Scrolling Panel Options */}
-          <div className="flex-1 overflow-y-auto p-5 space-y-6">
-            
-            {/* Standard Presets Section */}
-            <section className="space-y-3">
-              <label className="text-[10px] font-mono font-semibold uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
-                <Layers className="w-3 h-3 text-slate-500" />
-                <span>Theme Presets</span>
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {Object.keys(PRESETS).map((name) => (
-                  <button
-                    key={name}
-                    onClick={() => applyPreset(name)}
-                    className={`flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium border transition-all duration-200 active:scale-95 ${
-                      activePreset === name
-                        ? "bg-purple-500/10 border-purple-500/30 text-purple-300 shadow-inner"
-                        : "bg-white/2 hover:bg-white/5 border-white/5 text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    <span>{name}</span>
-                    <div className="flex -space-x-1.5">
-                      {PRESETS[name].slice(0, 3).map((col, cIdx) => (
-                        <div
-                          key={cIdx}
-                          className="w-2.5 h-2.5 rounded-full border border-[#07070d] shadow-sm"
-                          style={{ backgroundColor: col }}
-                        />
-                      ))}
-                    </div>
-                  </button>
-                ))}
+          {/* Scrollable settings */}
+          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+
+            {/* ── Resolution ───────────────────────────────────────────────── */}
+            <div className="rounded-xl overflow-hidden border border-purple-500/15 bg-purple-950/10">
+              <div className="flex items-center gap-2 px-3 py-2 bg-purple-500/5 border-b border-purple-500/10">
+                <Monitor className="w-3 h-3 text-purple-400" />
+                <span className="text-[10px] font-bold uppercase tracking-widest text-purple-300/80 flex-1">Resolution</span>
+                <span className="text-[9px] font-mono text-purple-400/60">{W}×{H}</span>
               </div>
-            </section>
-
-            {/* Interactive Points Custom Color Editor */}
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <label className="text-[10px] font-mono font-semibold uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
-                  <Sparkles className="w-3 h-3 text-slate-500" />
-                  <span>Mesh Points ({colors.length})</span>
-                </label>
-                {colors.length < 10 && (
-                  <button
-                    onClick={addColor}
-                    className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-500/10 border border-purple-500/30 text-[10px] text-purple-300 hover:bg-purple-500/20 transition-all"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Add</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                {colors.map((c, i) => (
-                  <div key={i} className="flex items-center gap-2 p-2 rounded-lg bg-white/2 border border-white/5 group/color">
-                    <div className="relative w-7 h-7 rounded-md overflow-hidden border border-white/10 flex-shrink-0">
-                      <div className="absolute inset-0" style={{ backgroundColor: c }} />
-                      <input
-                        type="color"
-                        value={c}
-                        onChange={(e) => updateColor(i, e.target.value)}
-                        className="absolute inset-0 opacity-0 cursor-pointer w-full h-full scale-150"
-                      />
-                    </div>
-                    <span className="font-mono text-xs text-slate-400 flex-1 uppercase">
-                      {c}
-                    </span>
-                    {colors.length > 2 && (
-                      <button
-                        onClick={() => removeColor(i)}
-                        className="opacity-0 group-hover/color:opacity-100 p-1 text-slate-500 hover:text-rose-400 transition-all"
-                        title="Delete mesh point"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Animation Speed and Noise Seed Parameters */}
-            <section className="space-y-4">
-              <label className="text-[10px] font-mono font-semibold uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
-                <Play className="w-3 h-3 text-slate-500" />
-                <span>Motion System</span>
-              </label>
-
-              {/* Speed Slider */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs font-mono">
-                  <span className="text-slate-400">Flow Speed</span>
-                  <span className="text-purple-400 font-semibold">{speed.toFixed(2)}x</span>
-                </div>
-                <input
-                  type="range"
-                  min="0.05"
-                  max="2.00"
-                  step="0.05"
-                  value={speed}
-                  onChange={(e) => setSpeed(parseFloat(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-
-              {/* Random Noise Seed */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs font-mono">
-                  <span className="text-slate-400">Motion Noise Seed</span>
-                  <span className="text-purple-400 font-semibold">#{seed}</span>
-                </div>
-                <input
-                  type="range"
-                  min="1"
-                  max="999"
-                  step="1"
-                  value={seed}
-                  onChange={(e) => setSeed(parseInt(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-            </section>
-
-            {/* Rendering Subsystem Configuration */}
-            <section className="space-y-4">
-              <label className="text-[10px] font-mono font-semibold uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
-                <Monitor className="w-3 h-3 text-slate-500" />
-                <span>Rendering Engine</span>
-              </label>
-
-              {/* Blur Radius Slider */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs font-mono">
-                  <span className="text-slate-400">Blur Radius</span>
-                  <span className="text-purple-400 font-semibold">{blur}px</span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="200"
-                  step="5"
-                  value={blur}
-                  onChange={(e) => setBlur(parseInt(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-
-              {/* Blob Intensity Slider */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs font-mono">
-                  <span className="text-slate-400">Color Intensity</span>
-                  <span className="text-purple-400 font-semibold">{intensity.toFixed(2)}</span>
-                </div>
-                <input
-                  type="range"
-                  min="0.10"
-                  max="1.50"
-                  step="0.05"
-                  value={intensity}
-                  onChange={(e) => setIntensity(parseFloat(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-
-              {/* Blob Radius Slider */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs font-mono">
-                  <span className="text-slate-400">Blob Scale (Radius)</span>
-                  <span className="text-purple-400 font-semibold">{radius.toFixed(2)}</span>
-                </div>
-                <input
-                  type="range"
-                  min="0.20"
-                  max="1.80"
-                  step="0.05"
-                  value={radius}
-                  onChange={(e) => setRadius(parseFloat(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-
-              {/* Solid Background Fill Color */}
-              <div className="flex items-center justify-between p-2 rounded-lg bg-white/2 border border-white/5">
-                <div className="flex items-center gap-2">
-                  <div className="relative w-6 h-6 rounded-md overflow-hidden border border-white/10">
-                    <div className="absolute inset-0" style={{ backgroundColor: bgColor }} />
-                    <input
-                      type="color"
-                      value={bgColor}
-                      onChange={(e) => setBgColor(e.target.value)}
-                      className="absolute inset-0 opacity-0 cursor-pointer w-full h-full scale-150"
-                    />
-                  </div>
-                  <span className="text-xs text-slate-300">Canvas Base BG</span>
-                </div>
-                <span className="font-mono text-xs text-slate-500 uppercase">{bgColor}</span>
-              </div>
-            </section>
-
-            {/* Video Compile & Export Pipeline */}
-            <section className="space-y-4 pt-2">
-              <label className="text-[10px] font-mono font-semibold uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
-                <Video className="w-3 h-3 text-slate-500" />
-                <span>Export pipeline</span>
-              </label>
-
-              {/* Target Dimensions Presets */}
-              <div className="space-y-2">
-                <span className="text-[10px] text-slate-400 block font-mono">Resolution preset</span>
+              <div className="p-3 space-y-2">
                 <div className="grid grid-cols-3 gap-1">
-                  {[
-                    { label: "720p HD", val: "1280x720" },
-                    { label: "1080p FHD", val: "1920x1080" },
-                    { label: "Square", val: "1080x1080" }
-                  ].map((preset) => (
+                  {RESOLUTIONS.map((r) => (
                     <button
-                      key={preset.val}
-                      onClick={() => setResolution(preset.val)}
-                      className={`py-1.5 rounded-md text-[10px] font-mono border transition-all ${
-                        resolution === preset.val
-                          ? "bg-purple-500/10 border-purple-500/30 text-purple-300"
-                          : "bg-white/2 hover:bg-white/5 border-white/5 text-slate-400 hover:text-slate-200"
+                      key={r.val}
+                      onClick={() => setResolution(r.val)}
+                      className={`py-1.5 rounded-lg text-[10px] font-mono border transition-all ${
+                        resolution === r.val
+                          ? 'bg-purple-500/15 border-purple-500/40 text-purple-200'
+                          : 'bg-black/20 hover:bg-white/5 border-white/5 text-slate-500 hover:text-slate-300'
                       }`}
                     >
-                      <div className="font-semibold">{preset.val}</div>
-                      <div className="text-[8px] opacity-60 mt-0.5">{preset.label}</div>
+                      <div className="font-bold">{r.label}</div>
+                      <div className="text-[8px] opacity-60 mt-0.5">{r.sublabel}</div>
                     </button>
                   ))}
                 </div>
-              </div>
-
-              {/* Video Timeline Duration Slider */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs font-mono">
-                  <span className="text-slate-400">Timeline Length</span>
-                  <span className="text-purple-400 font-semibold">{duration} seconds</span>
-                </div>
-                <input
-                  type="range"
-                  min="3"
-                  max="60"
-                  step="1"
-                  value={duration}
-                  onChange={(e) => setDuration(parseInt(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-
-              {ffmpegError && (
-                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 flex gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" />
-                  <span className="text-[10px] text-amber-300/90 leading-relaxed font-mono">
-                    {ffmpegError}
-                  </span>
-                </div>
-              )}
-
-              {/* Trigger Build CTA Button */}
-              <div className="space-y-2 pt-2">
-                <button
-                  onClick={startExportPipeline}
-                  disabled={recordingStatus !== "idle"}
-                  className={`w-full py-3 px-4 rounded-xl flex items-center justify-center gap-2 text-xs font-bold font-mono tracking-wider transition-all duration-300 shadow-lg ${
-                    recordingStatus !== "idle"
-                      ? "bg-purple-500/10 text-purple-400 border border-purple-500/20 cursor-default"
-                      : "bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white shadow-purple-500/15 border border-purple-500/20 hover:border-purple-400/40 hover:scale-[1.02] active:scale-95 cursor-pointer"
-                  }`}
-                >
-                  {recordingStatus === "idle" ? (
-                    <>
-                      <Download className="w-4 h-4 text-purple-100" />
-                      <span>Export .MP4 (Native)</span>
-                    </>
-                  ) : recordingStatus === "capturing" ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin text-purple-400" />
-                      <span>Capturing Canvas ({captureProgress}%)</span>
-                    </>
-                  ) : recordingStatus === "transcoding" ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin text-pink-400" />
-                      <span>Compiling .MP4 ({transcodeProgress}%)</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle className="w-4 h-4 text-emerald-400" />
-                      <span>Download Ready!</span>
-                    </>
-                  )}
-                </button>
-
-                {/* Progress detail labels */}
-                {recordingStatus !== "idle" && (
-                  <div className="p-3 rounded-lg bg-black/40 border border-white/5 space-y-2">
-                    <div className="flex items-center justify-between text-[9px] font-mono">
-                      <span className="text-slate-500 uppercase">Process pipeline:</span>
-                      <span className="text-purple-400">
-                        {recordingStatus === "capturing" ? "Recording VP9 stream" : "Transcoding video codec"}
-                      </span>
-                    </div>
-
-                    <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
-                      <div 
-                        className={`h-full rounded-full transition-all duration-100 ${
-                          recordingStatus === "capturing" 
-                            ? "bg-gradient-to-r from-purple-500 to-indigo-500" 
-                            : "bg-gradient-to-r from-indigo-500 to-pink-500"
-                        }`}
-                        style={{ 
-                          width: `${recordingStatus === "capturing" ? captureProgress : transcodeProgress}%` 
-                        }}
-                      />
-                    </div>
-
-                    <span className="text-[8px] text-slate-500 leading-normal block">
-                      {recordingStatus === "capturing" 
-                        ? `Rendering high-res canvas frame buffer (${W}x${H}). Do not switch tabs...` 
-                        : `Transcoding frames into H.264 MP4 container inside WebAssembly virtual container...`}
-                    </span>
+                {resolution === 'custom' && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      value={customW}
+                      onChange={(e) => setCustomW(Math.max(100, parseInt(e.target.value) || 100))}
+                      className="flex-1 bg-black/30 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-slate-300 font-mono outline-none focus:border-purple-500/40"
+                      placeholder="W"
+                    />
+                    <span className="text-slate-600 text-xs font-mono">×</span>
+                    <input
+                      type="number"
+                      value={customH}
+                      onChange={(e) => setCustomH(Math.max(100, parseInt(e.target.value) || 100))}
+                      className="flex-1 bg-black/30 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-slate-300 font-mono outline-none focus:border-purple-500/40"
+                      placeholder="H"
+                    />
                   </div>
                 )}
               </div>
-            </section>
+            </div>
+
+            {/* ── Timing ───────────────────────────────────────────────────── */}
+            <div className="rounded-xl overflow-hidden border border-emerald-500/15 bg-emerald-950/10">
+              <div className="flex items-center gap-2 px-3 py-2 bg-emerald-500/5 border-b border-emerald-500/10">
+                <Video className="w-3 h-3 text-emerald-400" />
+                <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300/80 flex-1">Timing</span>
+                <span className="text-[9px] font-mono text-emerald-400/60">{fps}fps · {duration}s</span>
+              </div>
+              <div className="p-3 space-y-3">
+                {/* FPS */}
+                <div className="space-y-1.5">
+                  <span className="text-[9px] font-mono text-slate-500 uppercase tracking-wider">Frame Rate</span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {FPS_OPTIONS.map((f) => (
+                      <button
+                        key={f.val}
+                        onClick={() => setFps(f.val)}
+                        className={`py-1.5 rounded-lg text-[10px] font-mono border transition-all ${
+                          fps === f.val
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                            : 'bg-black/20 hover:bg-white/5 border-white/5 text-slate-500 hover:text-slate-300'
+                        }`}
+                      >
+                        <div className="font-bold">{f.label}</div>
+                        <div className="text-[8px] opacity-60 mt-0.5">{f.sublabel}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {/* Duration */}
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] font-mono">
+                    <span className="text-slate-500 uppercase tracking-wider text-[9px]">Duration</span>
+                    <span className="text-emerald-400 font-bold">{duration}s</span>
+                  </div>
+                  <input type="range" min="3" max="60" step="1" value={duration} onChange={(e) => setDuration(parseInt(e.target.value))} className="w-full" />
+                </div>
+                {/* Seamless loop */}
+                <button
+                  onClick={() => setSeamlessLoop((v) => !v)}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-xs transition-all ${
+                    seamlessLoop
+                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                      : 'bg-black/20 border-white/8 text-slate-500 hover:text-slate-300 hover:bg-white/5'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Infinity className="w-3.5 h-3.5" />
+                    <span className="font-mono text-[10px]">Seamless Loop Export</span>
+                  </div>
+                  <div className={`w-7 h-3.5 rounded-full transition-all relative ${seamlessLoop ? 'bg-emerald-500' : 'bg-white/10'}`}>
+                    <div className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white shadow transition-all ${seamlessLoop ? 'left-[14px]' : 'left-0.5'}`} />
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* FFmpeg error banner */}
+            {ffmpegError && (
+              <div className="p-3 rounded-xl bg-amber-500/8 border border-amber-500/20 flex gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 flex-shrink-0 mt-0.5" />
+                <span className="text-[10px] text-amber-300/90 leading-relaxed font-mono">{ffmpegError}</span>
+              </div>
+            )}
+
           </div>
 
-          {/* Footer stats */}
-          <div className="p-5 border-t border-white/5 bg-black/20 flex items-center justify-between text-[9px] text-slate-500 font-mono">
-            <span>Core: canvas-context-2d</span>
-            <span>Target: webm + x264</span>
+          {/* ── Sticky export footer ─────────────────────────────────────── */}
+          <div className="relative border-t border-white/5 bg-[#07070d] p-3 space-y-2.5">
+
+            {/* Dropdown backdrop */}
+            {showExportDropdown && (
+              <div className="fixed inset-0 z-10" onClick={() => setShowExportDropdown(false)} />
+            )}
+
+            {/* Dropdown menu (opens above) */}
+            {showExportDropdown && (
+              <div className="absolute bottom-full left-3 right-3 mb-2 rounded-xl overflow-hidden border border-white/10 bg-[#0e0e1a] shadow-2xl shadow-black/70 z-20">
+                {/* PNG */}
+                <button
+                  onClick={() => { exportPNG(); setShowExportDropdown(false); }}
+                  disabled={recordingStatus !== 'idle'}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-white/5 transition-all disabled:opacity-40 disabled:cursor-not-allowed border-b border-white/5"
+                >
+                  <Image className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold font-mono text-slate-200">PNG Still</div>
+                    <div className="text-[9px] font-mono text-slate-500">{W}×{H} · current frame</div>
+                  </div>
+                </button>
+                {/* GIF */}
+                <button
+                  onClick={() => { startGifExport(); setShowExportDropdown(false); }}
+                  disabled={recordingStatus !== 'idle' || !ffmpegLoaded}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-white/5 transition-all disabled:opacity-40 disabled:cursor-not-allowed border-b border-white/5"
+                >
+                  <Film className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold font-mono text-slate-200">Animated GIF</div>
+                    <div className="text-[9px] font-mono text-slate-500">{W}×{H} · {fps}fps · {duration}s · seamless loop</div>
+                  </div>
+                </button>
+                {/* MP4 */}
+                <button
+                  onClick={() => { startExportPipeline(); setShowExportDropdown(false); }}
+                  disabled={recordingStatus !== 'idle'}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-white/5 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Download className="w-4 h-4 text-purple-400 flex-shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold font-mono text-slate-200">H.264 MP4</div>
+                    <div className="text-[9px] font-mono text-slate-500">{W}×{H} · {fps}fps · {duration}s{seamlessLoop ? ' · seamless' : ''}</div>
+                  </div>
+                </button>
+              </div>
+            )}
+
+            {/* Split export button */}
+            <div className={`flex rounded-xl overflow-hidden border transition-all ${
+              recordingStatus !== 'idle' && recordingStatus !== 'done'
+                ? 'border-purple-500/20'
+                : 'border-purple-500/25 hover:border-purple-400/50'
+            }`}>
+              {/* Main action — MP4 */}
+              <button
+                onClick={startExportPipeline}
+                disabled={recordingStatus !== 'idle'}
+                className="flex-1 py-3 px-4 flex items-center justify-center gap-2 text-xs font-bold font-mono bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white disabled:opacity-70 disabled:cursor-not-allowed transition-all active:scale-[0.99]"
+              >
+                {recordingStatus === 'capturing' ? (
+                  <><Loader2 className="w-3.5 h-3.5 animate-spin" /><span>Capturing {captureProgress}%</span></>
+                ) : recordingStatus === 'transcoding' ? (
+                  <><Loader2 className="w-3.5 h-3.5 animate-spin" /><span>Encoding {transcodeProgress}%</span></>
+                ) : recordingStatus === 'capturing_gif' ? (
+                  <><Loader2 className="w-3.5 h-3.5 animate-spin" /><span>GIF Frames {captureProgress}%</span></>
+                ) : recordingStatus === 'encoding_gif' ? (
+                  <><Loader2 className="w-3.5 h-3.5 animate-spin" /><span>GIF Encode {transcodeProgress}%</span></>
+                ) : recordingStatus === 'done' ? (
+                  <><CheckCircle className="w-3.5 h-3.5 text-emerald-300" /><span>Download Ready!</span></>
+                ) : (
+                  <><Download className="w-3.5 h-3.5" /><span>Export MP4</span></>
+                )}
+              </button>
+              {/* Chevron — opens format picker */}
+              <button
+                onClick={() => setShowExportDropdown((v) => !v)}
+                disabled={recordingStatus !== 'idle'}
+                className="px-3 bg-purple-700/40 hover:bg-purple-600/50 border-l border-purple-500/30 text-white/80 hover:text-white disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                title="Choose export format"
+              >
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${showExportDropdown ? 'rotate-180' : ''}`} />
+              </button>
+            </div>
+
+            {/* Progress bar (active export only) */}
+            {recordingStatus !== 'idle' && recordingStatus !== 'done' && (
+              <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 space-y-1.5">
+                <div className="flex items-center justify-between text-[9px] font-mono">
+                  <span className="text-slate-600 uppercase">Pipeline</span>
+                  <span className={recordingStatus.includes('gif') ? 'text-amber-400' : 'text-purple-400'}>
+                    {recordingStatus === 'capturing'     && 'Rendering VP9…'}
+                    {recordingStatus === 'transcoding'   && 'H.264 encode…'}
+                    {recordingStatus === 'capturing_gif' && 'GIF frames…'}
+                    {recordingStatus === 'encoding_gif'  && 'Palette + dither…'}
+                  </span>
+                </div>
+                <div className="h-1 bg-white/5 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-100 ${
+                      recordingStatus.includes('gif')
+                        ? 'bg-gradient-to-r from-amber-500 to-orange-500'
+                        : recordingStatus === 'capturing'
+                        ? 'bg-gradient-to-r from-purple-500 to-indigo-500'
+                        : 'bg-gradient-to-r from-indigo-500 to-pink-500'
+                    }`}
+                    style={{ width: `${recordingStatus === 'capturing' || recordingStatus === 'capturing_gif' ? captureProgress : transcodeProgress}%` }}
+                  />
+                </div>
+                <p className="text-[8px] text-slate-600">
+                  {recordingStatus === 'capturing' || recordingStatus === 'capturing_gif'
+                    ? 'Keep this tab active while rendering'
+                    : recordingStatus === 'encoding_gif'
+                    ? 'Building 256-color palette…'
+                    : 'Compiling H.264 via WebAssembly…'}
+                </p>
+              </div>
+            )}
+
+            {/* Status line */}
+            <div className="flex items-center justify-between text-[9px] font-mono text-slate-600">
+              <span>{W}×{H} · {fps}fps · {duration}s</span>
+              <span className={seamlessLoop ? 'text-emerald-600' : ''}>
+                {seamlessLoop ? '∞ seamless' : 'linear'}
+              </span>
+            </div>
           </div>
         </aside>
+      ) : (
+        /* ── Right collapsed rail ───────────────────────────────────────────── */
+        <div className="w-11 h-full border-l border-white/5 bg-[#07070d] flex flex-col items-center flex-shrink-0 z-20 py-3 gap-3">
+          <button
+            onClick={() => setShowRightPanel(true)}
+            className="p-2 rounded-lg bg-pink-500/10 hover:bg-pink-500/20 border border-pink-500/20 hover:border-pink-500/40 text-pink-400 hover:text-pink-300 transition-all"
+            title="Expand Export panel ]"
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+          </button>
+          <div className="w-5 h-px bg-white/5" />
+          {/* Section icons */}
+          <div title="Resolution"><Monitor className="w-3.5 h-3.5 text-slate-700" /></div>
+          <div title="Timing"><Video className="w-3.5 h-3.5 text-slate-700" /></div>
+          <div title="Seamless Loop"><Infinity className={`w-3.5 h-3.5 ${seamlessLoop ? 'text-emerald-600' : 'text-slate-700'}`} /></div>
+          <div className="flex-1" />
+          {/* Mini specs */}
+          <span className="text-[8px] font-mono text-slate-700 leading-none">{fps}fps</span>
+          <span className="text-[8px] font-mono text-slate-700 leading-none">{duration}s</span>
+          <div title="Export"><Download className="w-3.5 h-3.5 text-slate-700" /></div>
+        </div>
       )}
     </div>
   );
